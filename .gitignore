@@ -1,0 +1,17 @@
+# Python virtual environment
+venv/
+.venv/
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Quiz progress data
+results.json
+wrong_answers.json
+planner.json
+activity.json
+
+# Environment variables (API keys)
+.env
