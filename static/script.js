@@ -1,13 +1,26 @@
 // --- Shared Navigation & Hero Elements ---
 const tabButtons = document.querySelectorAll(".tab-btn");
+const mobileNavLinks = document.querySelectorAll(".mobile-nav-link");
 const tabPanels = document.querySelectorAll(".tab-panel");
+const topNavbar = document.getElementById("top-navbar");
+const mobileNavToggle = document.getElementById("mobile-nav-toggle");
+const mobileNavDrawer = document.getElementById("mobile-nav-drawer");
+const utilitySigninBtn = document.getElementById("utility-signin-btn");
+const IS_AUTHENTICATED = document.body?.dataset?.authenticated === "true";
+const userMenuWrap = document.getElementById("user-menu-wrap");
+const userMenuBtn = document.getElementById("user-menu-btn");
+const userMenuDropdown = document.getElementById("user-menu-dropdown");
+const userAvatarImg = document.getElementById("user-avatar-img");
+const userAvatarFallback = document.getElementById("user-avatar-fallback");
+const footerNewsletterForm = document.getElementById("footer-newsletter-form");
+const footerEmailInput = document.getElementById("footer-email-input");
+const footerNewsletterMsg = document.getElementById("footer-newsletter-msg");
 const toastContainer = document.getElementById("toast-container");
 const heroCtaQuiz = document.getElementById("hero-cta-quiz");
-const heroAvgScore = document.getElementById("hero-avg-score");
-const heroAvgSub = document.getElementById("hero-avg-sub");
 const heroNotesCount = document.getElementById("hero-notes-count");
 const heroSubjectsCount = document.getElementById("hero-subjects-count");
 const heroLatestScore = document.getElementById("hero-latest-score");
+const bandNotesCreated = document.getElementById("band-notes-created");
 
 // --- My Notes Elements ---
 const uploadForm = document.getElementById("upload-form");
@@ -99,23 +112,10 @@ const chatInput = document.getElementById("chat-input");
 const chatSendBtn = document.getElementById("chat-send-btn");
 const clearChatBtn = document.getElementById("clear-chat-btn");
 
-// --- Study Streak & Planner Elements ---
-const topStreakCurrent = document.getElementById("top-streak-current");
-const topStreakLongest = document.getElementById("top-streak-longest");
-const topStreakDots = document.getElementById("top-streak-dots");
+// --- Study Streak Elements ---
 const progressStreakCurrent = document.getElementById("progress-streak-current");
 const progressStreakLongest = document.getElementById("progress-streak-longest");
 const progressStreakDots = document.getElementById("progress-streak-dots");
-
-const plannerForm = document.getElementById("planner-form");
-const plannerExamDate = document.getElementById("planner-exam-date");
-const plannerHours = document.getElementById("planner-hours");
-const plannerSubjects = document.getElementById("planner-subjects");
-const buildPlanBtn = document.getElementById("build-plan-btn");
-const plannerError = document.getElementById("planner-error");
-const plannerOutputCard = document.getElementById("planner-output-card");
-const plannerMeta = document.getElementById("planner-meta");
-const plannerDaysList = document.getElementById("planner-days-list");
 
 // --- Progress Tracker Elements ---
 const progressEmpty = document.getElementById("progress-empty");
@@ -171,35 +171,281 @@ function showToast(message, type = "info") {
 }
 
 // =========================================================
-// 2. Tab Switching & Hero CTA (no page reload)
+// 2. Top Navbar, Smooth Scroll, Scroll-Spy & Mobile Dropdown
 // =========================================================
-function switchTab(targetTab) {
-  tabButtons.forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === targetTab);
+const SECTION_BY_TAB = {
+  home: "home",
+  notes: "my-notes",
+  quiz: "quiz-mode",
+  tools: "study-tools",
+  chat: "ask-notes",
+  progress: "progress",
+};
+
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+let scrollSpyLockUntil = 0;
+
+function getScrollBehavior() {
+  return reducedMotionQuery.matches ? "auto" : "smooth";
+}
+
+function setActiveNav(targetTab) {
+  [...tabButtons, ...mobileNavLinks].forEach((btn) => {
+    const isActive = btn.dataset.tab === targetTab;
+    btn.classList.toggle("active", isActive);
+    if (isActive) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
   });
 
   tabPanels.forEach((panel) => {
-    panel.classList.toggle("active", panel.id === `tab-${targetTab}`);
+    panel.classList.toggle("is-current-section", panel.dataset.section === targetTab);
   });
+}
 
-  // Reload progress or planner data when those tabs are opened.
-  if (targetTab === "progress") {
-    loadProgress();
-  } else if (targetTab === "planner") {
-    loadPlanner();
+function openMobileDropdown() {
+  if (!mobileNavDrawer || !mobileNavToggle) return;
+  mobileNavDrawer.hidden = false;
+  mobileNavToggle.setAttribute("aria-expanded", "true");
+}
+
+function closeMobileDropdown({ returnFocus = false } = {}) {
+  if (!mobileNavDrawer || !mobileNavToggle) return;
+  const wasOpen = !mobileNavDrawer.hidden;
+  mobileNavDrawer.hidden = true;
+  mobileNavToggle.setAttribute("aria-expanded", "false");
+  if (wasOpen && returnFocus) {
+    mobileNavToggle.focus();
   }
 }
 
-tabButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    switchTab(button.dataset.tab);
+if (mobileNavToggle) {
+  mobileNavToggle.addEventListener("click", () => {
+    const isOpen = mobileNavDrawer && !mobileNavDrawer.hidden;
+    if (isOpen) {
+      closeMobileDropdown({ returnFocus: false });
+    } else {
+      openMobileDropdown();
+    }
+  });
+}
+
+function openUserDropdown() {
+  if (!userMenuDropdown || !userMenuBtn) return;
+  closeMobileDropdown({ returnFocus: false });
+  userMenuDropdown.hidden = false;
+  userMenuBtn.setAttribute("aria-expanded", "true");
+}
+
+function closeUserDropdown({ returnFocus = false } = {}) {
+  if (!userMenuDropdown || !userMenuBtn) return;
+  const wasOpen = !userMenuDropdown.hidden;
+  userMenuDropdown.hidden = true;
+  userMenuBtn.setAttribute("aria-expanded", "false");
+  if (wasOpen && returnFocus) {
+    userMenuBtn.focus();
+  }
+}
+
+if (userMenuBtn && userMenuDropdown) {
+  userMenuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (userMenuDropdown.hidden) {
+      openUserDropdown();
+    } else {
+      closeUserDropdown({ returnFocus: false });
+    }
+  });
+}
+
+function showAvatarFallback() {
+  if (userAvatarImg) userAvatarImg.classList.add("hidden");
+  if (userAvatarFallback) userAvatarFallback.classList.remove("hidden");
+}
+
+if (userAvatarImg) {
+  userAvatarImg.addEventListener("error", showAvatarFallback);
+  if (userAvatarImg.complete && userAvatarImg.naturalWidth === 0) {
+    showAvatarFallback();
+  }
+}
+
+document.addEventListener("click", (event) => {
+  if (
+    mobileNavDrawer &&
+    !mobileNavDrawer.hidden &&
+    topNavbar &&
+    !topNavbar.contains(event.target)
+  ) {
+    closeMobileDropdown({ returnFocus: false });
+  }
+  if (
+    userMenuDropdown &&
+    !userMenuDropdown.hidden &&
+    userMenuWrap &&
+    !userMenuWrap.contains(event.target)
+  ) {
+    closeUserDropdown({ returnFocus: false });
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && userMenuDropdown && !userMenuDropdown.hidden) {
+    event.preventDefault();
+    closeUserDropdown({ returnFocus: true });
+    return;
+  }
+  if (event.key === "Escape" && mobileNavDrawer && !mobileNavDrawer.hidden) {
+    event.preventDefault();
+    closeMobileDropdown({ returnFocus: true });
+  }
+});
+
+function scrollToSection(sectionId, updateHash = true) {
+  const section = document.getElementById(sectionId);
+  if (!section) return;
+
+  scrollSpyLockUntil = Date.now() + 650;
+  section.scrollIntoView({ behavior: getScrollBehavior(), block: "start" });
+
+  if (updateHash && window.location.hash !== `#${sectionId}`) {
+    history.pushState(null, "", `#${sectionId}`);
+  }
+}
+
+function switchTab(targetTab, { scroll = true, updateHash = true } = {}) {
+  const sectionId = SECTION_BY_TAB[targetTab] || targetTab;
+  setActiveNav(targetTab);
+
+  if (scroll) {
+    scrollToSection(sectionId, updateHash);
+  }
+
+  // Refresh progress data when navigated to directly.
+  if (targetTab === "progress" && IS_AUTHENTICATED) {
+    loadProgress();
+  }
+}
+
+[...tabButtons, ...mobileNavLinks].forEach((button) => {
+  button.addEventListener("click", (event) => {
+    const href = button.getAttribute("href") || "";
+    if (!href.startsWith("#")) {
+      return;
+    }
+    event.preventDefault();
+    closeMobileDropdown({ returnFocus: false });
+    switchTab(button.dataset.tab, { scroll: true, updateHash: true });
   });
 });
 
-// Hero "Start a quiz" pill button jumps to Quiz Mode and scrolls to the card.
-heroCtaQuiz.addEventListener("click", () => {
-  switchTab("quiz");
-  quizSetupCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+document.querySelectorAll("[data-jump-tab]").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    const href = link.getAttribute("href") || "";
+    if (!href.startsWith("#")) {
+      return;
+    }
+    event.preventDefault();
+    closeMobileDropdown({ returnFocus: false });
+    switchTab(link.dataset.jumpTab, { scroll: true, updateHash: true });
+  });
+});
+
+if (footerNewsletterForm) {
+  footerNewsletterForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (footerEmailInput) footerEmailInput.value = "";
+    if (footerNewsletterMsg) {
+      footerNewsletterMsg.textContent = "Subscribed! Weekly study prompts preview enabled.";
+      footerNewsletterMsg.classList.remove("hidden");
+    }
+    showToast("Subscribed to study tips!", "success");
+  });
+}
+
+// Scroll-spy via IntersectionObserver to keep navbar active underline synced with viewport.
+function initScrollSpy() {
+  const sections = Array.from(tabPanels);
+  if (!sections.length) return;
+
+  const visibleRatios = new Map();
+
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          visibleRatios.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
+        });
+
+        if (Date.now() < scrollSpyLockUntil) return;
+
+        let bestSection = null;
+        let bestScore = -1;
+        sections.forEach((section) => {
+          const rect = section.getBoundingClientRect();
+          const ratio = visibleRatios.get(section.id) || 0;
+          if (ratio > 0) {
+            const centerBias = 1 - Math.min(1, Math.abs(rect.top - 110) / window.innerHeight);
+            const score = ratio + centerBias * 0.5;
+            if (score > bestScore) {
+              bestScore = score;
+              bestSection = section;
+            }
+          }
+        });
+
+        if (bestSection && bestSection.dataset.section) {
+          setActiveNav(bestSection.dataset.section);
+        }
+      },
+      {
+        rootMargin: "-15% 0px -45% 0px",
+        threshold: [0, 0.15, 0.35, 0.6],
+      }
+    );
+
+    sections.forEach((section) => observer.observe(section));
+  }
+
+  // Ensure reaching the very bottom highlights the final section (Progress).
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (Date.now() < scrollSpyLockUntil) return;
+      const nearBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
+      if (nearBottom && sections.length) {
+        const lastSection = sections[sections.length - 1];
+        if (lastSection.dataset.section) {
+          setActiveNav(lastSection.dataset.section);
+        }
+      }
+    },
+    { passive: true }
+  );
+}
+
+function handleInitialHash() {
+  const hashId = window.location.hash.replace(/^#/, "");
+  if (!hashId) return;
+  const targetSection = document.getElementById(hashId);
+  if (targetSection && targetSection.dataset.section) {
+    setActiveNav(targetSection.dataset.section);
+    requestAnimationFrame(() => {
+      scrollToSection(hashId, false);
+    });
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  const hashId = window.location.hash.replace(/^#/, "");
+  const targetSection = document.getElementById(hashId);
+  if (targetSection && targetSection.dataset.section) {
+    setActiveNav(targetSection.dataset.section);
+    scrollToSection(hashId, false);
+  }
 });
 
 function showUploadError(message) {
@@ -243,35 +489,37 @@ function setSelectedFile(file) {
   }
 }
 
-dropZone.addEventListener("click", () => fileInput.click());
-dropZone.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") {
+if (dropZone && fileInput) {
+  dropZone.addEventListener("click", () => fileInput.click());
+  dropZone.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    setSelectedFile(fileInput.files[0]);
+  });
+
+  dropZone.addEventListener("dragover", (event) => {
     event.preventDefault();
-    fileInput.click();
-  }
-});
+    dropZone.classList.add("drag-over");
+  });
 
-fileInput.addEventListener("change", () => {
-  setSelectedFile(fileInput.files[0]);
-});
+  dropZone.addEventListener("dragleave", () => {
+    dropZone.classList.remove("drag-over");
+  });
 
-dropZone.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  dropZone.classList.add("drag-over");
-});
-
-dropZone.addEventListener("dragleave", () => {
-  dropZone.classList.remove("drag-over");
-});
-
-dropZone.addEventListener("drop", (event) => {
-  event.preventDefault();
-  dropZone.classList.remove("drag-over");
-  const droppedFile = event.dataTransfer.files[0];
-  if (droppedFile) {
-    setSelectedFile(droppedFile);
-  }
-});
+  dropZone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropZone.classList.remove("drag-over");
+    const droppedFile = event.dataTransfer.files[0];
+    if (droppedFile) {
+      setSelectedFile(droppedFile);
+    }
+  });
+}
 
 // =========================================================
 // 4. My Notes: Load, Render Cards, Upload & Delete Confirm
@@ -284,10 +532,10 @@ function updateHeroNotesStats(groupedNotes) {
   );
   heroNotesCount.textContent = String(totalNotes);
   heroSubjectsCount.textContent = String(subjects.length);
-
-  // Pre-fill Planner subjects input if the user hasn't typed anything yet.
-  if (!plannerSubjects.value.trim() && subjects.length > 0) {
-    plannerSubjects.value = subjects.join(", ");
+  if (bandNotesCreated) bandNotesCreated.textContent = String(totalNotes);
+  const notesPill = document.getElementById("notes-section-pill");
+  if (notesPill) {
+    notesPill.textContent = `${totalNotes} NOTE${totalNotes === 1 ? "" : "S"}`;
   }
 }
 
@@ -367,6 +615,7 @@ function renderNotes(groupedNotes) {
       const titleSpan = document.createElement("span");
       titleSpan.className = "note-title";
       titleSpan.textContent = note.title;
+      titleSpan.title = note.title;
 
       info.appendChild(badge);
       info.appendChild(titleSpan);
@@ -418,6 +667,7 @@ function renderNotes(groupedNotes) {
   });
 }
 
+if (uploadForm) {
 uploadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   showUploadError("");
@@ -475,6 +725,7 @@ uploadForm.addEventListener("submit", async (event) => {
     uploadBtn.textContent = "Upload Note";
   }
 });
+}
 
 async function deleteNote(subject, title) {
   const url = `/api/notes/${encodeURIComponent(subject)}/${encodeURIComponent(title)}`;
@@ -494,9 +745,11 @@ async function deleteNote(subject, title) {
   }
 }
 
-refreshBtn.addEventListener("click", () => {
-  loadNotes();
-});
+if (refreshBtn) {
+  refreshBtn.addEventListener("click", () => {
+    loadNotes();
+  });
+}
 
 // =========================================================
 // 5. Quiz Mode Dropdowns & Interactive Quiz Flow
@@ -576,18 +829,23 @@ function populateToolsSubjects(groupedNotes) {
   );
 }
 
-toolsSubjectSelect.addEventListener("change", () => {
-  populateNoteDropdown(toolsNoteSelect, toolsSubjectSelect.value);
-});
+if (toolsSubjectSelect) {
+  toolsSubjectSelect.addEventListener("change", () => {
+    populateNoteDropdown(toolsNoteSelect, toolsSubjectSelect.value);
+  });
+}
 
 function populateChatSubjects(groupedNotes) {
   populateSubjectDropdown(chatSubjectSelect, null, groupedNotes, [chatSendBtn]);
 }
 
-quizSubjectSelect.addEventListener("change", () => {
-  populateQuizNotes(quizSubjectSelect.value);
-});
+if (quizSubjectSelect) {
+  quizSubjectSelect.addEventListener("change", () => {
+    populateQuizNotes(quizSubjectSelect.value);
+  });
+}
 
+if (quizSetupForm) {
 quizSetupForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   showQuizError("");
@@ -639,6 +897,7 @@ quizSetupForm.addEventListener("submit", async (event) => {
     quizLoading.classList.add("hidden");
   }
 });
+}
 
 function renderCurrentQuestion() {
   const { questions, currentIndex, score } = quizState;
@@ -721,14 +980,16 @@ function handleAnswerClick(selectedLetter) {
   nextQuestionBtn.classList.remove("hidden");
 }
 
-nextQuestionBtn.addEventListener("click", () => {
-  quizState.currentIndex += 1;
-  if (quizState.currentIndex < quizState.questions.length) {
-    renderCurrentQuestion();
-  } else {
-    finishQuiz();
-  }
-});
+if (nextQuestionBtn) {
+  nextQuestionBtn.addEventListener("click", () => {
+    quizState.currentIndex += 1;
+    if (quizState.currentIndex < quizState.questions.length) {
+      renderCurrentQuestion();
+    } else {
+      finishQuiz();
+    }
+  });
+}
 
 async function finishQuiz() {
   const total = quizState.questions.length;
@@ -774,12 +1035,14 @@ async function finishQuiz() {
   }
 }
 
-tryAgainBtn.addEventListener("click", () => {
-  quizResultCard.classList.add("hidden");
-  quizQuestionCard.classList.add("hidden");
-  quizSetupCard.classList.remove("hidden");
-  showQuizError("");
-});
+if (tryAgainBtn) {
+  tryAgainBtn.addEventListener("click", () => {
+    quizResultCard.classList.add("hidden");
+    quizQuestionCard.classList.add("hidden");
+    quizSetupCard.classList.remove("hidden");
+    showQuizError("");
+  });
+}
 
 // =========================================================
 // 5B. Study Tools (Summary, Key Terms Glossary, Flashcards)
@@ -808,6 +1071,7 @@ subTabButtons.forEach((button) => {
 });
 
 // --- 1. Summary ---
+if (generateSummaryBtn) {
 generateSummaryBtn.addEventListener("click", async () => {
   showBanner(summaryError, "");
   const subject = toolsSubjectSelect.value;
@@ -851,7 +1115,9 @@ generateSummaryBtn.addEventListener("click", async () => {
     summaryLoading.classList.add("hidden");
   }
 });
+}
 
+if (copySummaryBtn) {
 copySummaryBtn.addEventListener("click", async () => {
   const points = Array.from(summaryPoints.querySelectorAll("li")).map(
     (li) => `- ${li.textContent}`
@@ -865,6 +1131,7 @@ copySummaryBtn.addEventListener("click", async () => {
     showToast("Copy failed — please select and copy the text manually.", "error");
   }
 });
+}
 
 // --- 2. Key Terms Glossary ---
 function renderGlossary(filterText = "") {
@@ -903,10 +1170,13 @@ function renderGlossary(filterText = "") {
   });
 }
 
-glossarySearch.addEventListener("input", () => {
-  renderGlossary(glossarySearch.value);
-});
+if (glossarySearch) {
+  glossarySearch.addEventListener("input", () => {
+    renderGlossary(glossarySearch.value);
+  });
+}
 
+if (generateGlossaryBtn) {
 generateGlossaryBtn.addEventListener("click", async () => {
   showBanner(glossaryError, "");
   const subject = toolsSubjectSelect.value;
@@ -945,6 +1215,7 @@ generateGlossaryBtn.addEventListener("click", async () => {
     glossaryLoading.classList.add("hidden");
   }
 });
+}
 
 // --- 3. Flashcards ---
 function renderCurrentFlashcard() {
@@ -962,39 +1233,42 @@ function toggleFlashcardFlip() {
   flashcardCard.classList.toggle("is-flipped");
 }
 
-flashcardCard.addEventListener("click", toggleFlashcardFlip);
-flashcardCard.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    toggleFlashcardFlip();
-  }
-});
-flashcardFlipBtn.addEventListener("click", toggleFlashcardFlip);
+if (flashcardCard && flashcardFlipBtn && flashcardPrevBtn && flashcardNextBtn && flashcardShuffleBtn) {
+  flashcardCard.addEventListener("click", toggleFlashcardFlip);
+  flashcardCard.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggleFlashcardFlip();
+    }
+  });
+  flashcardFlipBtn.addEventListener("click", toggleFlashcardFlip);
 
-flashcardPrevBtn.addEventListener("click", () => {
-  if (flashcardIndex > 0) {
-    flashcardIndex -= 1;
+  flashcardPrevBtn.addEventListener("click", () => {
+    if (flashcardIndex > 0) {
+      flashcardIndex -= 1;
+      renderCurrentFlashcard();
+    }
+  });
+
+  flashcardNextBtn.addEventListener("click", () => {
+    if (flashcardIndex < flashcardsData.length - 1) {
+      flashcardIndex += 1;
+      renderCurrentFlashcard();
+    }
+  });
+
+  flashcardShuffleBtn.addEventListener("click", () => {
+    for (let i = flashcardsData.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [flashcardsData[i], flashcardsData[j]] = [flashcardsData[j], flashcardsData[i]];
+    }
+    flashcardIndex = 0;
     renderCurrentFlashcard();
-  }
-});
+    showToast("Flashcards shuffled!", "info");
+  });
+}
 
-flashcardNextBtn.addEventListener("click", () => {
-  if (flashcardIndex < flashcardsData.length - 1) {
-    flashcardIndex += 1;
-    renderCurrentFlashcard();
-  }
-});
-
-flashcardShuffleBtn.addEventListener("click", () => {
-  for (let i = flashcardsData.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [flashcardsData[i], flashcardsData[j]] = [flashcardsData[j], flashcardsData[i]];
-  }
-  flashcardIndex = 0;
-  renderCurrentFlashcard();
-  showToast("Flashcards shuffled!", "info");
-});
-
+if (generateFlashcardsBtn) {
 generateFlashcardsBtn.addEventListener("click", async () => {
   showBanner(flashcardsError, "");
   const subject = toolsSubjectSelect.value;
@@ -1035,8 +1309,10 @@ generateFlashcardsBtn.addEventListener("click", async () => {
     flashcardsLoading.classList.add("hidden");
   }
 });
+}
 
 // --- 4. Exam Practice ---
+if (generateExamBtn) {
 generateExamBtn.addEventListener("click", async () => {
   showBanner(examError, "");
   const subject = toolsSubjectSelect.value;
@@ -1071,6 +1347,7 @@ generateExamBtn.addEventListener("click", async () => {
     examLoading.classList.add("hidden");
   }
 });
+}
 
 function renderExamQuestions(subject, noteTitle, questions) {
   examQuestionsList.innerHTML = "";
@@ -1184,17 +1461,22 @@ function renderChatMessages() {
   chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
-clearChatBtn.addEventListener("click", () => {
-  chatHistory = [];
-  renderChatMessages();
-  showToast("Chat cleared.", "info");
-});
+if (clearChatBtn) {
+  clearChatBtn.addEventListener("click", () => {
+    chatHistory = [];
+    renderChatMessages();
+    showToast("Chat cleared.", "info");
+  });
+}
 
-chatSubjectSelect.addEventListener("change", () => {
-  chatHistory = [];
-  renderChatMessages();
-});
+if (chatSubjectSelect) {
+  chatSubjectSelect.addEventListener("change", () => {
+    chatHistory = [];
+    renderChatMessages();
+  });
+}
 
+if (chatForm) {
 chatForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const subject = chatSubjectSelect.value;
@@ -1243,6 +1525,7 @@ chatForm.addEventListener("submit", async (event) => {
     chatTyping.classList.add("hidden");
   }
 });
+}
 
 // =========================================================
 // 6. Progress Tracker & Hero Score Sync
@@ -1254,15 +1537,14 @@ function formatScoreNumber(value) {
 
 function updateHeroProgressStats(data) {
   const totalQuizzes = data.total_quizzes || 0;
+  const progressPill = document.getElementById("progress-section-pill");
+  if (progressPill) {
+    progressPill.textContent = `${totalQuizzes} QUIZ${totalQuizzes === 1 ? "" : "ZES"}`;
+  }
   if (totalQuizzes === 0) {
-    heroAvgScore.textContent = "—";
-    heroAvgSub.textContent = "Average score • Take your first quiz";
     heroLatestScore.textContent = "No quizzes yet";
     return;
   }
-
-  heroAvgScore.textContent = `${data.overall_average ?? 0}%`;
-  heroAvgSub.textContent = `Average score across ${totalQuizzes} quiz${totalQuizzes === 1 ? "" : "zes"}`;
 
   const latest = data.history && data.history[0];
   if (latest) {
@@ -1313,6 +1595,13 @@ async function loadProgress() {
 
 function renderProgress(data) {
   const totalQuizzes = data.total_quizzes || 0;
+  const perSubject = data.per_subject || [];
+  const weakSubjects = data.weak_subjects || [];
+  const history = data.history || [];
+
+  statTotalQuizzes.textContent = String(totalQuizzes);
+  statOverallAvg.textContent = `${data.overall_average ?? 0}%`;
+  statWeakCount.textContent = String(weakSubjects.length);
 
   if (totalQuizzes === 0) {
     progressContent.classList.add("hidden");
@@ -1322,14 +1611,6 @@ function renderProgress(data) {
 
   progressEmpty.classList.add("hidden");
   progressContent.classList.remove("hidden");
-
-  const perSubject = data.per_subject || [];
-  const weakSubjects = data.weak_subjects || [];
-  const history = data.history || [];
-
-  statTotalQuizzes.textContent = String(totalQuizzes);
-  statOverallAvg.textContent = `${data.overall_average ?? 0}%`;
-  statWeakCount.textContent = String(weakSubjects.length);
 
   // Render animated horizontal CSS bars (green 75%+, coral 60-74%, red <60%).
   subjectBars.innerHTML = "";
@@ -1459,9 +1740,11 @@ function renderProgress(data) {
 }
 
 // Load saved notes and progress on page start so Hero stats + tabs are immediately ready.
-closeRevisionBtn.addEventListener("click", () => {
-  revisionSheetCard.classList.add("hidden");
-});
+if (closeRevisionBtn) {
+  closeRevisionBtn.addEventListener("click", () => {
+    revisionSheetCard.classList.add("hidden");
+  });
+}
 
 async function generateWeakTopicRevision(subject) {
   revisionSheetCard.classList.remove("hidden");
@@ -1535,9 +1818,14 @@ async function generateWeakTopicRevision(subject) {
 function renderStreakInto(currentEl, longestEl, dotsEl, streak) {
   const curr = streak.current_streak || 0;
   const longest = streak.longest_streak || 0;
-  currentEl.textContent = `${curr}-day streak`;
-  longestEl.textContent = `Longest streak: ${longest} day${longest === 1 ? "" : "s"}`;
+  if (currentEl) {
+    currentEl.textContent = `${curr}-day streak`;
+  }
+  if (longestEl) {
+    longestEl.textContent = `Longest streak: ${longest} day${longest === 1 ? "" : "s"}`;
+  }
 
+  if (!dotsEl) return;
   dotsEl.innerHTML = "";
   (streak.last_7_days || []).forEach((day) => {
     const wrap = document.createElement("div");
@@ -1558,7 +1846,6 @@ function renderStreakInto(currentEl, longestEl, dotsEl, streak) {
 }
 
 function renderStreak(streak) {
-  renderStreakInto(topStreakCurrent, topStreakLongest, topStreakDots, streak);
   renderStreakInto(progressStreakCurrent, progressStreakLongest, progressStreakDots, streak);
 }
 
@@ -1574,142 +1861,8 @@ async function loadStreak() {
   }
 }
 
-function renderPlanner(plan) {
-  if (!plan || !plan.days || plan.days.length === 0) {
-    plannerOutputCard.classList.add("hidden");
-    return;
-  }
-
-  plannerOutputCard.classList.remove("hidden");
-  const weakList = plan.weak_subjects || [];
-  plannerMeta.textContent =
-    `Exam: ${plan.exam_date} • ${plan.hours_per_day} hrs/day` +
-    (weakList.length ? ` • Extra focus on weak subjects: ${weakList.join(", ")}` : "");
-
-  plannerDaysList.innerHTML = "";
-  plan.days.forEach((day) => {
-    const card = document.createElement("div");
-    card.className = "planner-day-card";
-
-    const header = document.createElement("div");
-    header.className = "planner-day-header";
-
-    const title = document.createElement("span");
-    title.className = "planner-day-title";
-    title.textContent = `Day ${day.day}`;
-
-    const dateSpan = document.createElement("span");
-    dateSpan.className = "planner-day-date";
-    dateSpan.textContent = day.date;
-
-    header.appendChild(title);
-    header.appendChild(dateSpan);
-    card.appendChild(header);
-
-    (day.tasks || []).forEach((task) => {
-      const row = document.createElement("label");
-      row.className = `planner-task-row${task.done ? " is-done" : ""}`;
-
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = Boolean(task.done);
-      checkbox.addEventListener("change", () => togglePlannerTask(task.id, checkbox.checked, row));
-
-      const textSpan = document.createElement("span");
-      textSpan.className = "planner-task-text";
-      textSpan.textContent = task.label;
-
-      row.appendChild(checkbox);
-      row.appendChild(textSpan);
-
-      if (task.is_weak) {
-        const pill = document.createElement("span");
-        pill.className = "planner-weak-pill";
-        pill.textContent = "Priority";
-        row.appendChild(pill);
-      }
-
-      card.appendChild(row);
-    });
-
-    plannerDaysList.appendChild(card);
-  });
+initScrollSpy();
+handleInitialHash();
+if (IS_AUTHENTICATED) {
+  Promise.all([loadNotes(), loadProgress(), loadStreak()]);
 }
-
-async function loadPlanner() {
-  try {
-    const response = await fetch("/api/planner");
-    const data = await response.json();
-    if (response.ok && data.plan) {
-      if (!plannerExamDate.value && data.plan.exam_date) {
-        plannerExamDate.value = data.plan.exam_date;
-      }
-      if (data.plan.subjects && !plannerSubjects.value.trim()) {
-        plannerSubjects.value = data.plan.subjects.join(", ");
-      }
-      if (data.plan.hours_per_day) {
-        plannerHours.value = data.plan.hours_per_day;
-      }
-      renderPlanner(data.plan);
-    }
-  } catch {
-    // Ignore initial load error if no plan exists yet.
-  }
-}
-
-async function togglePlannerTask(taskId, done, rowEl) {
-  rowEl.classList.toggle("is-done", done);
-  try {
-    const response = await fetch("/api/planner/toggle", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task_id: taskId, done }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error || "Could not update task.");
-    }
-  } catch (err) {
-    rowEl.classList.toggle("is-done", !done);
-    showToast(err.message, "error");
-  }
-}
-
-plannerForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  showBanner(plannerError, "");
-
-  const examDate = plannerExamDate.value;
-  const subjects = plannerSubjects.value.trim();
-  const hoursPerDay = Number(plannerHours.value);
-
-  buildPlanBtn.disabled = true;
-  buildPlanBtn.textContent = "Building Plan...";
-
-  try {
-    const response = await fetch("/api/planner", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        exam_date: examDate,
-        subjects,
-        hours_per_day: hoursPerDay,
-      }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.error || "Could not build study plan.");
-    }
-
-    renderPlanner(data.plan);
-    showToast("Study plan saved!", "success");
-  } catch (err) {
-    showBanner(plannerError, err.message);
-    showToast(err.message, "error");
-  } finally {
-    buildPlanBtn.disabled = false;
-    buildPlanBtn.textContent = "Build Study Plan";
-  }
-});
-
-Promise.all([loadNotes(), loadProgress(), loadStreak(), loadPlanner()]);

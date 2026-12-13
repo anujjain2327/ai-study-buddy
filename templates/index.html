@@ -3,300 +3,651 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StudyBuddy AI — AI Personal Study Buddy</title>
+  <title>StudyBuddy AI — Personal AI Study Companion</title>
 
-  <!-- Load "Plus Jakarta Sans" from Google Fonts for a crisp modern SaaS look -->
+  <!-- Load Playfair Display (serif headings) and Inter (clean UI/body sans) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600;1,700&display=swap"
     rel="stylesheet"
   />
 
-  <!-- Load our light SaaS dashboard stylesheet -->
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
-<body>
-  <div class="page-shell">
-    <!-- 1. Top Navigation Bar -->
-    <header class="navbar">
-      <div class="brand">
+<body data-authenticated="{{ 'true' if current_user else 'false' }}">
+  {% macro locked_card(section_id, feature_title, description) -%}
+    <div class="card card-narrow locked-state-card" data-locked-section="{{ section_id }}">
+      <div class="locked-icon-badge" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+      </div>
+      <h3 class="locked-state-title">Sign in to use {{ feature_title }}</h3>
+      <p class="locked-state-desc">{{ description }}</p>
+      <a class="btn-google locked-google-btn" href="{{ url_for('login_page', next='/#' + section_id) }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z" />
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3a7.17 7.17 0 0 1-10.67-3.77H1.39v3.09A12 12 0 0 0 12 24Z" />
+          <path fill="#FBBC05" d="M5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.58H1.39a12 12 0 0 0 0 10.84l4-3.09Z" />
+          <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.58l4 3.09A7.17 7.17 0 0 1 12 4.75Z" />
+        </svg>
+        <span>Continue with Google</span>
+      </a>
+    </div>
+  {%- endmacro %}
+
+  <!-- Accessible Skip Link -->
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- 1. Slim Navy Utility Bar -->
+  <div class="utility-bar">
+    <div class="container utility-inner">
+      <p class="utility-tagline">Your AI study companion<span class="utility-tagline-extra"> — grounded strictly in your notes</span></p>
+      <div class="utility-actions">
+        {% if current_user %}
+          <span class="utility-user-note">{{ current_user.email }}</span>
+        {% else %}
+          <a id="utility-signin-btn" class="utility-link" href="{{ url_for('login_page') }}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+            <span>Sign in</span>
+          </a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Sticky White Main Navbar -->
+  <header class="main-navbar" id="top-navbar">
+    <div class="container navbar-inner">
+      <a class="brand brand-link" href="#home">
         <span class="brand-icon" aria-hidden="true">
-          <!-- Inline SVG book/sparkle logo -->
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="3" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+            <rect x="12.5" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+            <circle cx="16.75" cy="9.25" r="1.75" fill="var(--gold)" />
+            <path d="M5.75 9H8.75M5.75 12.5H8.75M15.25 14H18.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
           </svg>
         </span>
         <span class="brand-name">StudyBuddy AI</span>
+      </a>
+
+      <!-- Centered Desktop Links -->
+      <nav class="nav-links tabs" aria-label="Main navigation">
+        <a class="tab-btn active" href="#home" data-tab="home">Home</a>
+        <a class="tab-btn" href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-tab="notes"{% endif %}>My Notes</a>
+        <a class="tab-btn" href="{{ '#quiz-mode' if current_user else url_for('login_page', next='/#quiz-mode') }}" {% if current_user %}data-tab="quiz"{% endif %}>Quiz Mode</a>
+        <a class="tab-btn" href="{{ '#study-tools' if current_user else url_for('login_page', next='/#study-tools') }}" {% if current_user %}data-tab="tools"{% endif %}>Study Tools</a>
+        <a class="tab-btn" href="{{ '#ask-notes' if current_user else url_for('login_page', next='/#ask-notes') }}" {% if current_user %}data-tab="chat"{% endif %}>Ask Notes</a>
+        <a class="tab-btn" href="{{ '#progress' if current_user else url_for('login_page', next='/#progress') }}" {% if current_user %}data-tab="progress"{% endif %}>Progress</a>
+      </nav>
+
+      <div class="navbar-right">
+        {% if current_user %}
+          <div class="user-menu-wrap" id="user-menu-wrap">
+            <button
+              id="user-menu-btn"
+              class="user-menu-trigger"
+              type="button"
+              aria-expanded="false"
+              aria-controls="user-menu-dropdown"
+              aria-haspopup="menu"
+            >
+              <span class="user-avatar-shell">
+                {% if current_user.picture %}
+                  <img
+                    id="user-avatar-img"
+                    class="user-avatar-img"
+                    src="{{ current_user.picture }}"
+                    alt="{{ first_name }}'s profile photo"
+                    referrerpolicy="no-referrer"
+                  />
+                {% endif %}
+                <span id="user-avatar-fallback" class="user-avatar-fallback{% if current_user.picture %} hidden{% endif %}" aria-hidden="true">{{ (first_name[:1] or 'S')|upper }}</span>
+              </span>
+              <span class="user-menu-name">{{ first_name }}</span>
+              <svg class="user-menu-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+
+            <div id="user-menu-dropdown" class="user-dropdown" role="menu" hidden>
+              <div class="user-dropdown-header">
+                <strong class="user-dropdown-fullname">{{ current_user.name }}</strong>
+                <span class="user-dropdown-email">{{ current_user.email }}</span>
+              </div>
+              <hr class="user-dropdown-divider" />
+              <form method="post" action="{{ url_for('logout') }}">
+                <button id="logout-btn" class="user-dropdown-logout" type="submit" role="menuitem">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                    <polyline points="16 17 21 12 16 7" />
+                    <line x1="21" y1="12" x2="9" y2="12" />
+                  </svg>
+                  <span>Log out</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        {% else %}
+          <a id="nav-get-started" class="btn btn-gold btn-sm nav-cta" href="{{ url_for('login_page') }}">
+            <span>Sign in with Google</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </a>
+        {% endif %}
+
+        <button
+          id="mobile-nav-toggle"
+          class="hamburger-btn"
+          type="button"
+          aria-label="Toggle navigation menu"
+          aria-expanded="false"
+          aria-controls="mobile-nav-drawer"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile & Tablet Full-Width Dropdown Panel -->
+    <div id="mobile-nav-drawer" class="mobile-nav-dropdown" hidden>
+      <nav class="mobile-nav-list" aria-label="Mobile navigation">
+        <a class="mobile-nav-link active" href="#home" data-tab="home">Home</a>
+        <a class="mobile-nav-link" href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-tab="notes"{% endif %}>My Notes</a>
+        <a class="mobile-nav-link" href="{{ '#quiz-mode' if current_user else url_for('login_page', next='/#quiz-mode') }}" {% if current_user %}data-tab="quiz"{% endif %}>Quiz Mode</a>
+        <a class="mobile-nav-link" href="{{ '#study-tools' if current_user else url_for('login_page', next='/#study-tools') }}" {% if current_user %}data-tab="tools"{% endif %}>Study Tools</a>
+        <a class="mobile-nav-link" href="{{ '#ask-notes' if current_user else url_for('login_page', next='/#ask-notes') }}" {% if current_user %}data-tab="chat"{% endif %}>Ask Notes</a>
+        <a class="mobile-nav-link" href="{{ '#progress' if current_user else url_for('login_page', next='/#progress') }}" {% if current_user %}data-tab="progress"{% endif %}>Progress</a>
+
+        {% if current_user %}
+          <div class="mobile-user-summary">
+            <strong>{{ current_user.name }}</strong>
+            <span>{{ current_user.email }}</span>
+          </div>
+          <form method="post" action="{{ url_for('logout') }}">
+            <button class="btn btn-outline mobile-nav-cta mobile-logout-btn" type="submit">Log out</button>
+          </form>
+        {% else %}
+          <a class="btn btn-gold mobile-nav-cta" href="{{ url_for('login_page') }}">
+            <span>Sign in with Google</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </a>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- =========================================================
+         1. HERO SECTION (id="home")
+         ========================================================= -->
+    <section id="home" class="hero-band tab-panel is-current-section" data-section="home" aria-label="Home">
+      <div class="hero-bg-decor" aria-hidden="true">
+        <span class="decor-circle decor-circle-one"></span>
+        <span class="decor-circle decor-circle-two"></span>
       </div>
 
-      <!-- Pill-style navigation tabs (switched via JavaScript without reloading) -->
-      <nav class="tabs" aria-label="Main navigation">
-        <button class="tab-btn active" data-tab="notes" type="button">My Notes</button>
-        <button class="tab-btn" data-tab="quiz" type="button">Quiz Mode</button>
-        <button class="tab-btn" data-tab="tools" type="button">Study Tools</button>
-        <button class="tab-btn" data-tab="chat" type="button">Ask Notes</button>
-        <button class="tab-btn" data-tab="planner" type="button">Planner</button>
-        <button class="tab-btn" data-tab="progress" type="button">Progress</button>
-      </nav>
-    </header>
+      <div class="container hero-grid">
+        <div class="hero-left">
+          {% if current_user %}
+            <div class="hero-greeting-wrap">
+              <h2 class="hero-greeting">{{ greeting }}, {{ first_name }}</h2>
+              <p class="hero-greeting-sub">Ready to continue your personal study session?</p>
+            </div>
+          {% endif %}
 
-    <!-- 2. Hero Section -->
-    <section class="hero" aria-label="Overview">
-      <div class="hero-left">
-        <span class="hero-badge">
-          <span class="badge-dot" aria-hidden="true"></span>
-          New - Gemini quizzes
-        </span>
+          <span class="eyebrow">PERSONAL AI STUDY WORKSPACE</span>
 
-        <h1 class="hero-title">STUDY SMARTER. SCORE HIGHER.</h1>
+          <h1 class="hero-title">
+            Study Smarter.<br />
+            <em class="text-gold-accent">Achieve More.</em>
+          </h1>
 
-        <p class="hero-subtitle">
-          Upload your notes and get AI quizzes made only from what you studied.
-        </p>
+          <p class="hero-subtitle">
+            Upload your lecture notes and turn them into focused quizzes, flashcards, summaries, and guided revision built strictly from what you studied.
+          </p>
 
-        <div class="hero-actions">
-          <button id="hero-cta-quiz" class="btn btn-primary btn-lg" type="button">
-            Start a quiz
+          <div class="hero-actions">
+            <a
+              id="hero-start-studying"
+              class="btn btn-navy btn-lg"
+              href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}"
+              {% if current_user %}data-jump-tab="notes"{% endif %}
+            >
+              <span>Start Studying</span>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <!-- Original Inline SVG Study Illustration Frame -->
+        <div class="hero-right">
+          <div class="hero-frame">
+            <svg class="hero-illustration" viewBox="0 0 420 320" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect x="16" y="16" width="388" height="288" rx="20" fill="#FAF7F2" stroke="rgba(11,35,82,0.12)" stroke-width="1.5" />
+              <circle cx="332" cy="74" r="46" fill="rgba(232,163,23,0.16)" />
+              <circle cx="92" cy="242" r="34" fill="rgba(11,35,82,0.06)" />
+
+              <!-- Open Book -->
+              <path d="M72 198V104c0-9 7-16 16-16h54c12 0 22 8 24 19v95c-5-8-14-12-24-12H88c-9 0-16 4-16 8z" fill="#FFFFFF" stroke="#0B2352" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M260 198V104c0-9-7-16-16-16h-54c-12 0-22 8-24 19v95c5-8 14-12 24-12h54c9 0 16 4 16 8z" fill="#FFFFFF" stroke="#0B2352" stroke-width="2.2" stroke-linejoin="round" />
+              <rect x="92" y="114" width="52" height="7" rx="3.5" fill="#E8A317" />
+              <rect x="92" y="132" width="56" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+              <rect x="92" y="146" width="44" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+              <rect x="92" y="160" width="50" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+
+              <rect x="184" y="114" width="54" height="7" rx="3.5" fill="#0B2352" />
+              <rect x="184" y="132" width="52" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+              <rect x="184" y="146" width="42" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+              <rect x="184" y="160" width="48" height="6" rx="3" fill="rgba(11,35,82,0.18)" />
+
+              <!-- Lightbulb Idea Badge -->
+              <circle cx="326" cy="82" r="28" fill="#0B2352" />
+              <path d="M326 67a10 10 0 0 0-6 18c1.2 1 2 2.4 2 4h8c0-1.6.8-3 2-4a10 10 0 0 0-6-18z" fill="#E8A317" />
+              <line x1="322" y1="93" x2="330" y2="93" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
+              <line x1="324" y1="97" x2="328" y2="97" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
+
+              <!-- Floating Checklist Card -->
+              <rect x="234" y="170" width="144" height="96" rx="14" fill="#FFFFFF" stroke="rgba(11,35,82,0.16)" stroke-width="1.8" />
+              <circle cx="256" cy="196" r="8" fill="#E8A317" />
+              <path d="M252.5 196l2.5 2.5 4.5-5" stroke="#0B2352" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <rect x="272" y="192" width="84" height="7" rx="3.5" fill="#0B2352" />
+
+              <circle cx="256" cy="222" r="8" fill="#0B2352" />
+              <path d="M252.5 222l2.5 2.5 4.5-5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <rect x="272" y="218" width="70" height="7" rx="3.5" fill="rgba(11,35,82,0.28)" />
+
+              <rect x="248" y="242" width="108" height="8" rx="4" fill="rgba(232,163,23,0.25)" />
+              <rect x="248" y="242" width="76" height="8" rx="4" fill="#E8A317" />
+            </svg>
+
+            <div class="floating-badge">
+              <span class="floating-badge-dot" aria-hidden="true"></span>
+              <span>AI-Powered · Personalised for you</span>
+            </div>
+
+            <!-- Live hero metric strip -->
+            <div class="hero-live-metrics">
+              <div class="hero-metric">
+                <span class="hero-metric-label">Notes</span>
+                <strong id="hero-notes-count" class="hero-metric-val">
+                  {{ hero_stats.note_count if current_user else '—' }}
+                </strong>
+              </div>
+              <div class="hero-metric">
+                <span class="hero-metric-label">Subjects</span>
+                <strong id="hero-subjects-count" class="hero-metric-val">
+                  {{ hero_stats.subject_count if current_user else '—' }}
+                </strong>
+              </div>
+              <div class="hero-metric hero-metric-wide">
+                <span class="hero-metric-label">Latest</span>
+                <strong id="hero-latest-score" class="hero-metric-val">
+                  {% if current_user %}
+                    {{ (hero_stats.overall_average|string + '% avg') if hero_stats.total_quizzes else 'No quizzes yet' }}
+                  {% else %}
+                    Sign in to see yours
+                  {% endif %}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         2. OVERLAPPING NAVY FEATURE STRIP (5 Columns)
+         ========================================================= -->
+    <div id="feature-strip" class="feature-strip-wrap">
+      <div class="container">
+        <div class="feature-strip" aria-label="Study workflow highlights">
+          <a class="feature-item" href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-jump-tab="notes"{% endif %}>
+            <span class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+              </svg>
+            </span>
+            <div>
+              <strong class="feature-title">Smart Notes</strong>
+              <p class="feature-desc">Organize TXT, MD &amp; PDF files by subject.</p>
+            </div>
+          </a>
+
+          <a class="feature-item" href="{{ '#quiz-mode' if current_user else url_for('login_page', next='/#quiz-mode') }}" {% if current_user %}data-jump-tab="quiz"{% endif %}>
+            <span class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2.2-2.4 3.7" />
+                <circle cx="12" cy="17.2" r="0.6" fill="currentColor" />
+              </svg>
+            </span>
+            <div>
+              <strong class="feature-title">Quiz Mode</strong>
+              <p class="feature-desc">Custom MCQs built solely from your files.</p>
+            </div>
+          </a>
+
+          <a class="feature-item" href="{{ '#study-tools' if current_user else url_for('login_page', next='/#study-tools') }}" {% if current_user %}data-jump-tab="tools"{% endif %}>
+            <span class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="13" height="16" rx="2" />
+                <path d="M16 7h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8" />
+              </svg>
+            </span>
+            <div>
+              <strong class="feature-title">Study Tools</strong>
+              <p class="feature-desc">Summaries, glossaries, flashcards &amp; exams.</p>
+            </div>
+          </a>
+
+          <a class="feature-item" href="{{ '#ask-notes' if current_user else url_for('login_page', next='/#ask-notes') }}" {% if current_user %}data-jump-tab="chat"{% endif %}>
+            <span class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+            </span>
+            <div>
+              <strong class="feature-title">Ask Notes</strong>
+              <p class="feature-desc">Chat tutor grounded strictly in your material.</p>
+            </div>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         3. MY NOTES (id="my-notes", White Band + Side Stat Cards)
+         ========================================================= -->
+    <section id="my-notes" class="section-band section-white tab-panel" data-section="notes">
+      <div class="container">
+        <div class="section-header-left">
+          <span class="eyebrow">01 · KNOWLEDGE BASE</span>
+          <h2 class="section-heading">My Notes, <em class="text-gold-accent">Organized.</em></h2>
+          <p class="section-subtitle">
+            Upload TXT, MD, or PDF study files once and power every quiz, flashcard deck, and tutor conversation.
+          </p>
+        </div>
+
+        {% if current_user %}
+        <div class="notes-layout">
+          <!-- Main Upload Card -->
+          <div class="card notes-main-card">
+            <div class="card-header">
+              <div>
+                <h3>Upload Study Notes</h3>
+                <p class="card-desc">Add TXT, MD, or PDF files to build your personal knowledge base.</p>
+              </div>
+            </div>
+
+            <form id="upload-form" class="upload-form">
+              <div id="subject-field-group" class="form-group">
+                <label for="subject-input">Subject Name (Optional)</label>
+                <input
+                  id="subject-input"
+                  name="subject"
+                  type="text"
+                  placeholder="Optional — leave blank to use the file name"
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="file-input">Note File (TXT, MD, or PDF)</label>
+                <div
+                  id="drop-zone"
+                  class="drop-zone"
+                  tabindex="0"
+                  role="button"
+                  aria-label="Drag and drop a TXT, MD, or PDF file here, or click to browse"
+                >
+                  <input
+                    id="file-input"
+                    name="file"
+                    type="file"
+                    accept=".txt,.md,.pdf"
+                    class="sr-only"
+                  />
+                  <div class="drop-zone-icon" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                      <polyline points="14 2 14 8 20 8" />
+                      <line x1="12" y1="18" x2="12" y2="12" />
+                      <polyline points="9 15 12 12 15 15" />
+                    </svg>
+                  </div>
+                  <p class="drop-zone-title">
+                    Drag &amp; drop your note here, or <span class="drop-zone-link">browse files</span>
+                  </p>
+                  <p id="selected-file-name" class="drop-zone-file muted">
+                    Supports .txt, .md, and .pdf files (up to 200 MB)
+                  </p>
+                </div>
+              </div>
+
+              <button id="upload-btn" class="btn btn-navy" type="submit">Upload Note</button>
+            </form>
+
+            <div id="upload-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+          </div>
+
+          <!-- Right Column: Notes Available -->
+          <aside class="notes-side-stats" aria-label="Notes available">
+            <div class="side-stat-card side-notes-card">
+              <div class="side-notes-header">
+                <h3>Notes Available</h3>
+                <div class="side-notes-actions">
+                  <span id="notes-section-pill" class="section-pill">0 NOTES</span>
+                  <button id="refresh-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+                </div>
+              </div>
+              <div id="notes-container" class="notes-container">
+                <p class="muted">Loading notes...</p>
+              </div>
+            </div>
+          </aside>
+        </div>
+        {% else %}
+          {{ locked_card('my-notes', 'My Notes', 'Sign in with Google to upload, organize, and manage your private study files.') }}
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- =========================================================
+         4A. QUIZ MODE (id="quiz-mode", Cream Band)
+         ========================================================= -->
+    <section id="quiz-mode" class="section-band section-cream tab-panel" data-section="quiz">
+      <div class="container">
+        <div class="section-header-center">
+          <span class="eyebrow">02 · ACTIVE RECALL</span>
+          <h2 class="section-heading">Quiz Mode. <em class="text-gold-accent">Instant Feedback.</em></h2>
+          <p class="section-subtitle">
+            Choose a subject, set your question count and difficulty, and test your memory strictly against your saved notes.
+          </p>
+        </div>
+
+        {% if current_user %}
+        <div class="card card-narrow">
+          <div id="quiz-setup-card" class="subsection-block">
+            <form id="quiz-setup-form" class="upload-form">
+              <div class="form-group">
+                <label for="quiz-subject-select">Subject</label>
+                <select id="quiz-subject-select" required>
+                  <option value="">Loading subjects...</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="quiz-note-select">Note (Optional)</label>
+                <select id="quiz-note-select">
+                  <option value="">All notes in this subject</option>
+                </select>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="quiz-count-select">Number of Questions</label>
+                  <select id="quiz-count-select">
+                    <option value="3">3 questions</option>
+                    <option value="5" selected>5 questions</option>
+                    <option value="10">10 questions</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="quiz-difficulty-select">Difficulty</label>
+                  <select id="quiz-difficulty-select">
+                    <option value="easy">Easy</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="hard">Hard</option>
+                  </select>
+                </div>
+              </div>
+
+              <button id="start-quiz-btn" class="btn btn-gold" type="submit">
+                <span>Start Quiz</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              </button>
+            </form>
+
+            <div id="quiz-loading" class="loading-box hidden" role="status" aria-label="Generating quiz questions">
+              <div class="spinner" aria-hidden="true"></div>
+              <span class="muted">Crafting questions from your notes...</span>
+            </div>
+
+            <div id="quiz-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+          </div>
+
+          <div id="quiz-question-card" class="subsection-block hidden">
+            <div class="quiz-meta">
+              <span id="quiz-progress-label" class="quiz-counter">Question 1 of 5</span>
+              <span id="quiz-running-score" class="quiz-badge">Score: 0</span>
+            </div>
+
+            <div class="quiz-progress-track" aria-hidden="true">
+              <div id="quiz-progress-fill" class="quiz-progress-fill"></div>
+            </div>
+
+            <h3 id="quiz-question-text" class="quiz-question"></h3>
+
+            <div id="quiz-options" class="quiz-options"></div>
+
+            <div id="quiz-feedback" class="quiz-feedback hidden">
+              <p id="quiz-feedback-title" class="feedback-title"></p>
+              <p id="quiz-feedback-explanation" class="feedback-explanation"></p>
+            </div>
+
+            <button id="next-question-btn" class="btn btn-navy hidden" type="button">Next</button>
+          </div>
+
+          <div id="quiz-result-card" class="quiz-summary hidden">
+            <span class="section-pill">Quiz Complete</span>
+            <p id="quiz-final-percent" class="quiz-big-percent">0%</p>
+            <p id="quiz-final-score" class="quiz-score-sub">0 out of 0 correct</p>
+            <p id="quiz-encouragement" class="quiz-encouragement"></p>
+            <p id="quiz-save-status" class="muted"></p>
+            <button id="try-again-btn" class="btn btn-gold" type="button">Try again</button>
+          </div>
+        </div>
+        {% else %}
+          {{ locked_card('quiz-mode', 'Quiz Mode', 'Sign in with Google to generate custom multiple-choice quizzes from your notes.') }}
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- =========================================================
+         4B. STUDY TOOLS (id="study-tools", White Band + 4-Card Row)
+         ========================================================= -->
+    <section id="study-tools" class="section-band section-white tab-panel" data-section="tools">
+      <div class="container">
+        <div class="section-header-center">
+          <span class="eyebrow">03 · STUDY PROGRAMS</span>
+          <h2 class="section-heading">Study Tools for <em class="text-gold-accent">Every Learning Style.</em></h2>
+          <p class="section-subtitle">
+            Pick a subject and optional note, then open Summary, Key Terms Glossary, Flashcards, or Exam Practice.
+          </p>
+        </div>
+
+        {% if current_user %}
+        <!-- 4 Tool Program Cards (also serve as .sub-tab-btn switchers) -->
+        <div class="sub-tabs tools-program-grid" role="tablist" aria-label="Study tool sections">
+          <button class="sub-tab-btn tool-program-card active" data-tool="summary" type="button">
+            <span class="tool-card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <circle cx="4" cy="6" r="1" fill="currentColor" />
+                <circle cx="4" cy="12" r="1" fill="currentColor" />
+                <circle cx="4" cy="18" r="1" fill="currentColor" />
+              </svg>
+            </span>
+            <strong class="tool-card-title">Summary</strong>
+            <span class="tool-card-desc">Concise overview and 5–8 key takeaways from your notes.</span>
+            <span class="tool-card-action">Open →</span>
+          </button>
+
+          <button class="sub-tab-btn tool-program-card" data-tool="glossary" type="button">
+            <span class="tool-card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </span>
+            <strong class="tool-card-title">Key Terms Glossary</strong>
+            <span class="tool-card-desc">Searchable definitions extracted directly from your material.</span>
+            <span class="tool-card-action">Open →</span>
+          </button>
+
+          <button class="sub-tab-btn tool-program-card" data-tool="flashcards" type="button">
+            <span class="tool-card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="5" width="14" height="14" rx="2" />
+                <path d="M7 3h12a2 2 0 0 1 2 2v12" />
+              </svg>
+            </span>
+            <strong class="tool-card-title">Flashcards</strong>
+            <span class="tool-card-desc">Interactive 3D flip deck with shuffle and rapid review.</span>
+            <span class="tool-card-action">Open →</span>
+          </button>
+
+          <button class="sub-tab-btn tool-program-card" data-tool="exam" type="button">
+            <span class="tool-card-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </span>
+            <strong class="tool-card-title">Exam Practice</strong>
+            <span class="tool-card-desc">Short &amp; long-answer prompts graded with model answers.</span>
+            <span class="tool-card-action">Open →</span>
           </button>
         </div>
 
-        <!-- Rating-style row at the bottom of the hero -->
-        <div class="hero-rating">
-          <div class="rating-score-wrap">
-            <span id="hero-avg-score" class="rating-number">—</span>
-          </div>
-          <div class="rating-meta">
-            <div class="rating-stars" aria-hidden="true">★★★★★</div>
-            <p id="hero-avg-sub" class="rating-label">Average score across your quizzes</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Decorative right column with soft coral gradient + inline SVG + floating mini stat cards -->
-      <div class="hero-right">
-        <div class="hero-visual">
-          <div class="coral-orb" aria-hidden="true"></div>
-
-          <!-- Minimal inline SVG notebook & quiz illustration -->
-          <svg class="hero-illustration" viewBox="0 0 260 220" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect x="34" y="24" width="176" height="168" rx="22" fill="#FFFFFF" stroke="#E7E3E0" stroke-width="2" />
-            <rect x="54" y="50" width="90" height="12" rx="6" fill="#EA5B3A" fill-opacity="0.22" />
-            <rect x="54" y="76" width="136" height="10" rx="5" fill="#EDEAE7" />
-            <rect x="54" y="96" width="118" height="10" rx="5" fill="#EDEAE7" />
-            <rect x="54" y="122" width="136" height="44" rx="12" fill="#FFF4F1" stroke="#FAD2C8" stroke-width="1.5" />
-            <circle cx="74" cy="144" r="9" fill="#EA5B3A" />
-            <path d="M70 144l3 3 5-6" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            <rect x="92" y="139" width="76" height="10" rx="5" fill="#EA5B3A" fill-opacity="0.3" />
-          </svg>
-
-          <!-- Floating mini stat cards filled with real API data -->
-          <div class="mini-stat mini-stat-top">
-            <span class="mini-stat-label">Notes saved</span>
-            <strong id="hero-notes-count" class="mini-stat-value">0</strong>
-          </div>
-
-          <div class="mini-stat mini-stat-mid">
-            <span class="mini-stat-label">Subjects</span>
-            <strong id="hero-subjects-count" class="mini-stat-value">0</strong>
-          </div>
-
-          <div class="mini-stat mini-stat-bottom">
-            <span class="mini-stat-label">Latest score</span>
-            <strong id="hero-latest-score" class="mini-stat-value">No quizzes yet</strong>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Top Study Streak Card -->
-    <section id="top-streak-card" class="card streak-banner" aria-label="Study Streak">
-      <div class="streak-left">
-        <span class="streak-flame" aria-hidden="true">🔥</span>
-        <div>
-          <strong id="top-streak-current" class="streak-count">0-day streak</strong>
-          <p id="top-streak-longest" class="muted streak-sub">Longest streak: 0 days</p>
-        </div>
-      </div>
-      <div class="streak-right">
-        <span class="streak-7d-label">Last 7 days</span>
-        <div id="top-streak-dots" class="streak-dots"></div>
-      </div>
-    </section>
-
-    <!-- 3. Main Tab Panels -->
-    <main>
-      <!-- Tab 1: My Notes -->
-      <section id="tab-notes" class="tab-panel active">
-        <!-- Upload Study Notes Card -->
+        <!-- Study Tools Workspace Card -->
         <div class="card">
-          <div class="card-head">
-            <div>
-              <h2>Upload Study Notes</h2>
-              <p class="card-desc">Add TXT, MD, or PDF study files to build your personal knowledge base.</p>
-            </div>
-          </div>
-
-          <form id="upload-form" class="upload-form">
-            <div id="subject-field-group" class="form-group">
-              <label for="subject-input">Subject Name (Optional)</label>
-              <input
-                id="subject-input"
-                name="subject"
-                type="text"
-                placeholder="Optional — leave blank to use the file name"
-              />
-            </div>
-
-            <!-- Drag-and-drop file upload zone -->
-            <div class="form-group">
-              <label for="file-input">Note File (TXT, MD, or PDF)</label>
-              <div
-                id="drop-zone"
-                class="drop-zone"
-                tabindex="0"
-                role="button"
-                aria-label="Drag and drop a TXT, MD, or PDF file here, or click to browse"
-              >
-                <input
-                  id="file-input"
-                  name="file"
-                  type="file"
-                  accept=".txt,.md,.pdf"
-                  class="sr-only"
-                />
-                <div class="drop-zone-icon" aria-hidden="true">📄</div>
-                <p class="drop-zone-title">
-                  Drag &amp; drop your note here, or <span class="drop-zone-link">browse files</span>
-                </p>
-                <p id="selected-file-name" class="drop-zone-file muted">
-                  Supports .txt, .md, and .pdf files (up to 200 MB)
-                </p>
-              </div>
-            </div>
-
-            <button id="upload-btn" class="btn btn-primary" type="submit">Upload Note</button>
-          </form>
-
-          <!-- Inline upload error message -->
-          <div id="upload-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-        </div>
-
-        <!-- Available Notes Card -->
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2>Available Notes</h2>
-              <p class="card-desc">Organized automatically by subject folder.</p>
-            </div>
-            <button id="refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
-          </div>
-          <div id="notes-container" class="notes-container">
-            <p class="muted">Loading notes...</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tab 2: Quiz Mode -->
-      <section id="tab-quiz" class="tab-panel">
-        <!-- Quiz Setup Card -->
-        <div id="quiz-setup-card" class="card">
-          <h2>Start a Quiz</h2>
-          <p class="card-desc">Choose a subject, pick how many questions you want, and test your recall.</p>
-
-          <form id="quiz-setup-form" class="upload-form">
-            <div class="form-group">
-              <label for="quiz-subject-select">Subject</label>
-              <select id="quiz-subject-select" required>
-                <option value="">Loading subjects...</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label for="quiz-note-select">Note (Optional)</label>
-              <select id="quiz-note-select">
-                <option value="">All notes in this subject</option>
-              </select>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="quiz-count-select">Number of Questions</label>
-                <select id="quiz-count-select">
-                  <option value="3">3 questions</option>
-                  <option value="5" selected>5 questions</option>
-                  <option value="10">10 questions</option>
-                </select>
-              </div>
-
-              <div class="form-group">
-                <label for="quiz-difficulty-select">Difficulty</label>
-                <select id="quiz-difficulty-select">
-                  <option value="easy">Easy</option>
-                  <option value="medium" selected>Medium</option>
-                  <option value="hard">Hard</option>
-                </select>
-              </div>
-            </div>
-
-            <button id="start-quiz-btn" class="btn btn-primary" type="submit">Start Quiz</button>
-          </form>
-
-          <!-- Spinner shown while Gemini generates questions -->
-          <div id="quiz-loading" class="loading-box hidden" role="status" aria-label="Generating quiz questions">
-            <div class="spinner" aria-hidden="true"></div>
-            <span class="muted">Crafting questions from your notes...</span>
-          </div>
-
-          <!-- Inline error banner -->
-          <div id="quiz-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-        </div>
-
-        <!-- Active Quiz Question Card -->
-        <div id="quiz-question-card" class="card hidden">
-          <div class="quiz-meta">
-            <span id="quiz-progress-label" class="quiz-counter">Question 1 of 5</span>
-            <span id="quiz-running-score" class="quiz-badge">Score: 0</span>
-          </div>
-
-          <!-- Slim coral progress bar -->
-          <div class="quiz-progress-track" aria-hidden="true">
-            <div id="quiz-progress-fill" class="quiz-progress-fill"></div>
-          </div>
-
-          <h3 id="quiz-question-text" class="quiz-question"></h3>
-
-          <!-- 4 large clickable option cards -->
-          <div id="quiz-options" class="quiz-options"></div>
-
-          <!-- Tinted explanation box shown after answering -->
-          <div id="quiz-feedback" class="quiz-feedback hidden">
-            <p id="quiz-feedback-title" class="feedback-title"></p>
-            <p id="quiz-feedback-explanation" class="feedback-explanation"></p>
-          </div>
-
-          <button id="next-question-btn" class="btn btn-primary hidden" type="button">Next</button>
-        </div>
-
-        <!-- Final Score Summary Card -->
-        <div id="quiz-result-card" class="card quiz-summary hidden">
-          <span class="hero-badge">Quiz Complete</span>
-          <p id="quiz-final-percent" class="quiz-big-percent">0%</p>
-          <p id="quiz-final-score" class="quiz-score-sub">0 out of 0 correct</p>
-          <p id="quiz-encouragement" class="quiz-encouragement"></p>
-          <p id="quiz-save-status" class="muted"></p>
-          <button id="try-again-btn" class="btn btn-primary" type="button">Try again</button>
-        </div>
-      </section>
-
-      <!-- Tab 3: Study Tools (Summary, Key Terms Glossary, Flashcards) -->
-      <section id="tab-tools" class="tab-panel">
-        <div class="card">
-          <h2>Study Tools</h2>
-          <p class="card-desc">Pick a subject (and optional note), then choose Summary, Glossary, or Flashcards.</p>
-
-          <div class="form-row">
+          <div class="form-row tools-selectors">
             <div class="form-group">
               <label for="tools-subject-select">Subject</label>
               <select id="tools-subject-select">
@@ -312,162 +663,164 @@
             </div>
           </div>
 
-          <!-- Pill buttons to switch between Study Tools sections -->
-          <div class="sub-tabs" role="tablist" aria-label="Study tool sections">
-            <button class="sub-tab-btn active" data-tool="summary" type="button">Summary</button>
-            <button class="sub-tab-btn" data-tool="glossary" type="button">Key Terms Glossary</button>
-            <button class="sub-tab-btn" data-tool="flashcards" type="button">Flashcards</button>
-            <button class="sub-tab-btn" data-tool="exam" type="button">Exam Practice</button>
-          </div>
-        </div>
+          <hr class="section-divider" />
 
-        <!-- Section 1: Summary -->
-        <div id="tools-panel-summary" class="card tool-panel active">
-          <div class="card-header">
-            <div>
-              <h2>Summary</h2>
-              <p class="card-desc">Overview and 5–8 key points generated strictly from your notes.</p>
+          <!-- Summary Panel -->
+          <div id="tools-panel-summary" class="tool-panel active">
+            <div class="card-header">
+              <div>
+                <h3>Summary</h3>
+                <p class="card-desc">Overview and 5–8 key points generated strictly from your notes.</p>
+              </div>
+              <button id="generate-summary-btn" class="btn btn-navy" type="button">Generate Summary</button>
             </div>
-            <button id="generate-summary-btn" class="btn btn-primary" type="button">Generate Summary</button>
-          </div>
 
-          <div id="summary-loading" class="loading-box hidden" role="status">
-            <div class="spinner" aria-hidden="true"></div>
-            <span class="muted">Summarizing your notes...</span>
-          </div>
-          <div id="summary-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-          <div id="summary-output" class="summary-output hidden">
-            <div class="summary-actions">
-              <h3 class="summary-subhead">Overview</h3>
-              <button id="copy-summary-btn" class="btn btn-secondary" type="button">Copy</button>
+            <div id="summary-loading" class="loading-box hidden" role="status">
+              <div class="spinner" aria-hidden="true"></div>
+              <span class="muted">Summarizing your notes...</span>
             </div>
-            <p id="summary-overview" class="summary-overview"></p>
-            <h3 class="summary-subhead">Key Points</h3>
-            <ul id="summary-points" class="summary-points"></ul>
-          </div>
-        </div>
+            <div id="summary-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
 
-        <!-- Section 2: Key Terms Glossary -->
-        <div id="tools-panel-glossary" class="card tool-panel">
-          <div class="card-header">
-            <div>
-              <h2>Key Terms Glossary</h2>
-              <p class="card-desc">Extract important terms and definitions from your notes.</p>
-            </div>
-            <button id="generate-glossary-btn" class="btn btn-primary" type="button">Generate Glossary</button>
-          </div>
-
-          <div id="glossary-loading" class="loading-box hidden" role="status">
-            <div class="spinner" aria-hidden="true"></div>
-            <span class="muted">Building key terms glossary...</span>
-          </div>
-          <div id="glossary-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-          <div id="glossary-output" class="hidden">
-            <div class="form-group glossary-search-wrap">
-              <label for="glossary-search">Filter Terms</label>
-              <input id="glossary-search" type="text" placeholder="Type to search terms or definitions..." />
-            </div>
-            <div id="glossary-list" class="glossary-list"></div>
-          </div>
-        </div>
-
-        <!-- Section 3: Flashcards -->
-        <div id="tools-panel-flashcards" class="card tool-panel">
-          <div class="card-header">
-            <div>
-              <h2>Flashcards</h2>
-              <p class="card-desc">Click a card to flip it with a 3D animation.</p>
-            </div>
-            <div class="flashcard-setup">
-              <select id="flashcard-count-select" aria-label="Number of flashcards">
-                <option value="5">5 cards</option>
-                <option value="10" selected>10 cards</option>
-                <option value="15">15 cards</option>
-              </select>
-              <button id="generate-flashcards-btn" class="btn btn-primary" type="button">Generate Cards</button>
+            <div id="summary-output" class="summary-output hidden">
+              <div class="summary-actions">
+                <h3 class="summary-subhead">Overview</h3>
+                <button id="copy-summary-btn" class="btn btn-outline btn-sm" type="button">Copy</button>
+              </div>
+              <p id="summary-overview" class="summary-overview"></p>
+              <h3 class="summary-subhead">Key Points</h3>
+              <ul id="summary-points" class="summary-points"></ul>
             </div>
           </div>
 
-          <div id="flashcards-loading" class="loading-box hidden" role="status">
-            <div class="spinner" aria-hidden="true"></div>
-            <span class="muted">Creating flashcards from your notes...</span>
-          </div>
-          <div id="flashcards-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-          <div id="flashcards-output" class="flashcards-stage hidden">
-            <div class="quiz-meta">
-              <span id="flashcard-counter" class="quiz-counter">Card 1 of 10</span>
-              <button id="flashcard-shuffle-btn" class="btn btn-secondary" type="button">Shuffle</button>
+          <!-- Glossary Panel -->
+          <div id="tools-panel-glossary" class="tool-panel">
+            <div class="card-header">
+              <div>
+                <h3>Key Terms Glossary</h3>
+                <p class="card-desc">Extract important terms and definitions from your notes.</p>
+              </div>
+              <button id="generate-glossary-btn" class="btn btn-navy" type="button">Generate Glossary</button>
             </div>
 
-            <!-- 3D Flip Card -->
-            <div id="flashcard-card" class="flashcard" tabindex="0" role="button" aria-label="Flashcard, click to flip">
-              <div class="flashcard-inner">
-                <div class="flashcard-face flashcard-front">
-                  <span class="flashcard-side-label">FRONT — CLICK TO FLIP</span>
-                  <p id="flashcard-front-text" class="flashcard-text"></p>
-                </div>
-                <div class="flashcard-face flashcard-back">
-                  <span class="flashcard-side-label">ANSWER</span>
-                  <p id="flashcard-back-text" class="flashcard-text"></p>
-                </div>
+            <div id="glossary-loading" class="loading-box hidden" role="status">
+              <div class="spinner" aria-hidden="true"></div>
+              <span class="muted">Building key terms glossary...</span>
+            </div>
+            <div id="glossary-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+
+            <div id="glossary-output" class="hidden">
+              <div class="form-group glossary-search-wrap">
+                <label for="glossary-search">Filter Terms</label>
+                <input id="glossary-search" type="text" placeholder="Type to search terms or definitions..." />
+              </div>
+              <div id="glossary-list" class="glossary-list"></div>
+            </div>
+          </div>
+
+          <!-- Flashcards Panel -->
+          <div id="tools-panel-flashcards" class="tool-panel">
+            <div class="card-header">
+              <div>
+                <h3>Flashcards</h3>
+                <p class="card-desc">Click a card to flip it with a 3D animation.</p>
+              </div>
+              <div class="flashcard-setup">
+                <select id="flashcard-count-select" aria-label="Number of flashcards">
+                  <option value="5">5 cards</option>
+                  <option value="10" selected>10 cards</option>
+                  <option value="15">15 cards</option>
+                </select>
+                <button id="generate-flashcards-btn" class="btn btn-navy" type="button">Generate Cards</button>
               </div>
             </div>
 
-            <div class="flashcard-controls">
-              <button id="flashcard-prev-btn" class="btn btn-secondary" type="button">Previous</button>
-              <button id="flashcard-flip-btn" class="btn btn-ghost" type="button">Flip Card</button>
-              <button id="flashcard-next-btn" class="btn btn-primary" type="button">Next</button>
+            <div id="flashcards-loading" class="loading-box hidden" role="status">
+              <div class="spinner" aria-hidden="true"></div>
+              <span class="muted">Creating flashcards from your notes...</span>
             </div>
+            <div id="flashcards-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+
+            <div id="flashcards-output" class="flashcards-stage hidden">
+              <div class="quiz-meta">
+                <span id="flashcard-counter" class="quiz-counter">Card 1 of 10</span>
+                <button id="flashcard-shuffle-btn" class="btn btn-outline btn-sm" type="button">Shuffle</button>
+              </div>
+
+              <div id="flashcard-card" class="flashcard" tabindex="0" role="button" aria-label="Flashcard, click to flip">
+                <div class="flashcard-inner">
+                  <div class="flashcard-face flashcard-front">
+                    <span class="flashcard-side-label">FRONT — CLICK TO FLIP</span>
+                    <p id="flashcard-front-text" class="flashcard-text"></p>
+                  </div>
+                  <div class="flashcard-face flashcard-back">
+                    <span class="flashcard-side-label">ANSWER</span>
+                    <p id="flashcard-back-text" class="flashcard-text"></p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flashcard-controls">
+                <button id="flashcard-prev-btn" class="btn btn-outline" type="button">Previous</button>
+                <button id="flashcard-flip-btn" class="btn btn-ghost" type="button">Flip Card</button>
+                <button id="flashcard-next-btn" class="btn btn-gold" type="button">Next</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Exam Practice Panel -->
+          <div id="tools-panel-exam" class="tool-panel">
+            <div class="card-header">
+              <div>
+                <h3>Exam Practice</h3>
+                <p class="card-desc">3 short-answer and 2 long-answer questions graded strictly against your notes.</p>
+              </div>
+              <button id="generate-exam-btn" class="btn btn-navy" type="button">Generate Exam</button>
+            </div>
+
+            <div id="exam-loading" class="loading-box hidden" role="status">
+              <div class="spinner" aria-hidden="true"></div>
+              <span class="muted">Creating exam practice questions...</span>
+            </div>
+            <div id="exam-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+
+            <div id="exam-questions-list" class="exam-questions-list hidden"></div>
           </div>
         </div>
+        {% else %}
+          {{ locked_card('study-tools', 'Study Tools', 'Sign in with Google to create AI summaries, glossaries, flashcards, and graded exam practice.') }}
+        {% endif %}
+      </div>
+    </section>
 
-        <!-- Section 4: Exam Practice -->
-        <div id="tools-panel-exam" class="card tool-panel">
-          <div class="card-header">
-            <div>
-              <h2>Exam Practice</h2>
-              <p class="card-desc">3 short-answer and 2 long-answer questions graded strictly against your notes.</p>
-            </div>
-            <button id="generate-exam-btn" class="btn btn-primary" type="button">Generate Exam</button>
-          </div>
-
-          <div id="exam-loading" class="loading-box hidden" role="status">
-            <div class="spinner" aria-hidden="true"></div>
-            <span class="muted">Creating exam practice questions...</span>
-          </div>
-          <div id="exam-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-          <div id="exam-questions-list" class="exam-questions-list hidden"></div>
+    <!-- =========================================================
+         4C. ASK NOTES (id="ask-notes", Cream Band)
+         ========================================================= -->
+    <section id="ask-notes" class="section-band section-cream tab-panel" data-section="chat">
+      <div class="container">
+        <div class="section-header-center">
+          <span class="eyebrow">04 · GROUNDED TUTOR</span>
+          <h2 class="section-heading">Ask Your Notes. <em class="text-gold-accent">Get Exact Answers.</em></h2>
+          <p class="section-subtitle">
+            Chat with any subject folder — every answer comes strictly from what you uploaded.
+          </p>
         </div>
-      </section>
 
-      <!-- Tab 4: Ask Notes (Chat) -->
-      <section id="tab-chat" class="tab-panel">
-        <div class="card chat-card">
+        {% if current_user %}
+        <div class="card chat-card card-narrow">
           <div class="card-header">
-            <div>
-              <h2>Ask Notes</h2>
-              <p class="card-desc">Chat with your notes — answers come strictly from what you uploaded.</p>
+            <div class="form-group chat-subject-inline">
+              <label for="chat-subject-select">Subject</label>
+              <select id="chat-subject-select">
+                <option value="">Loading subjects...</option>
+              </select>
             </div>
-            <button id="clear-chat-btn" class="btn btn-secondary" type="button">Clear chat</button>
+            <button id="clear-chat-btn" class="btn btn-outline btn-sm" type="button">Clear chat</button>
           </div>
 
-          <div class="form-group chat-subject-group">
-            <label for="chat-subject-select">Subject</label>
-            <select id="chat-subject-select">
-              <option value="">Loading subjects...</option>
-            </select>
-          </div>
-
-          <!-- Scrollable chat messages area -->
           <div id="chat-messages" class="chat-messages" aria-live="polite">
             <p class="muted chat-empty">Ask a question about your notes below!</p>
           </div>
 
-          <!-- Typing indicator shown while waiting for Gemini -->
           <div id="chat-typing" class="chat-typing hidden" role="status" aria-label="Tutor is typing">
             <span class="typing-dot"></span>
             <span class="typing-dot"></span>
@@ -483,171 +836,325 @@
               autocomplete="off"
               required
             />
-            <button id="chat-send-btn" class="btn btn-primary" type="submit">Send</button>
+            <button id="chat-send-btn" class="btn btn-gold" type="submit">
+              <span>Send</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13" />
+                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            </button>
           </form>
         </div>
-      </section>
+        {% else %}
+          {{ locked_card('ask-notes', 'Ask Notes', 'Sign in with Google to ask your personal AI tutor questions grounded strictly in your notes.') }}
+        {% endif %}
+      </div>
+    </section>
 
-      <!-- Tab 5: Study Planner -->
-      <section id="tab-planner" class="tab-panel">
+    <!-- =========================================================
+         5. PROGRESS (id="progress", White Band + Navy 5-Stat Band)
+         ========================================================= -->
+    <section id="progress" class="section-band section-white tab-panel" data-section="progress">
+      <div class="container">
+        <div class="section-header-center">
+          <span class="eyebrow">05 · PERFORMANCE &amp; STREAK</span>
+          <h2 class="section-heading">Track Progress. <em class="text-gold-accent">Master Weak Topics.</em></h2>
+          <p class="section-subtitle">
+            Monitor quiz averages, study streaks, and generate targeted revision sheets for any subject under 60%.
+          </p>
+        </div>
+
+        {% if current_user %}
+        <!-- Navy Rounded 5-Stat Band -->
+        <div class="navy-stats-band" aria-label="Study metrics summary">
+          <div class="navy-stat-item">
+            <span class="navy-stat-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+            </span>
+            <strong id="band-notes-created" class="navy-stat-num">0</strong>
+            <span class="navy-stat-label">Notes Created</span>
+          </div>
+
+          <div class="navy-stat-item">
+            <span class="navy-stat-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+            </span>
+            <strong id="stat-total-quizzes" class="navy-stat-num">0</strong>
+            <span class="navy-stat-label">Quizzes Taken</span>
+          </div>
+
+          <div class="navy-stat-item">
+            <span class="navy-stat-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="6" y1="20" x2="6" y2="14" />
+              </svg>
+            </span>
+            <strong id="stat-overall-avg" class="navy-stat-num">0%</strong>
+            <span class="navy-stat-label">Average Score</span>
+          </div>
+
+          <div class="navy-stat-item">
+            <span class="navy-stat-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 1 1-10 0c0-2.2 1-4.2 2.5-5.7.2 1.7 1.2 2.7 2.5 2.7-.5-2.2-.5-4.5 0-7z" />
+              </svg>
+            </span>
+            <strong id="progress-streak-current" class="navy-stat-num">0-day streak</strong>
+            <span id="progress-streak-longest" class="navy-stat-label">Longest streak: 0 days</span>
+          </div>
+
+          <div class="navy-stat-item">
+            <span class="navy-stat-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            </span>
+            <strong id="stat-weak-count" class="navy-stat-num">0</strong>
+            <span class="navy-stat-label">Weak Subjects</span>
+          </div>
+        </div>
+
+        <!-- 7-Day Streak Bar + Progress Details Card -->
         <div class="card">
-          <h2>Study Planner</h2>
-          <p class="card-desc">Build a day-by-day study schedule up to your exam date — weak subjects (&lt;60%) automatically get extra days.</p>
-
-          <form id="planner-form" class="upload-form">
-            <div class="form-row">
-              <div class="form-group">
-                <label for="planner-exam-date">Exam Date</label>
-                <input id="planner-exam-date" type="date" required />
-              </div>
-
-              <div class="form-group">
-                <label for="planner-hours">Hours Available Per Day</label>
-                <input id="planner-hours" type="number" min="0.5" max="24" step="0.5" value="2" required />
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label for="planner-subjects">Subjects (comma-separated)</label>
-              <input
-                id="planner-subjects"
-                type="text"
-                placeholder="e.g., Physics, Biology, Math"
-                required
-              />
-            </div>
-
-            <button id="build-plan-btn" class="btn btn-primary" type="submit">Build Study Plan</button>
-          </form>
-
-          <div id="planner-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-        </div>
-
-        <div id="planner-output-card" class="card hidden">
           <div class="card-header">
             <div>
-              <h2>Your Study Schedule</h2>
-              <p id="planner-meta" class="card-desc"></p>
+              <h3>7-Day Study Streak</h3>
+              <p class="card-desc">Every quiz, summary, flashcard, exam check, or tutor question counts.</p>
             </div>
-          </div>
-          <div id="planner-days-list" class="planner-days-list"></div>
-        </div>
-      </section>
-
-      <!-- Tab 6: Progress Tracker -->
-      <section id="tab-progress" class="tab-panel">
-        <!-- Study Streak card inside Progress Tracker -->
-        <div class="card streak-banner">
-          <div class="streak-left">
-            <span class="streak-flame" aria-hidden="true">🔥</span>
-            <div>
-              <strong id="progress-streak-current" class="streak-count">0-day streak</strong>
-              <p id="progress-streak-longest" class="muted streak-sub">Longest streak: 0 days</p>
-            </div>
-          </div>
-          <div class="streak-right">
-            <span class="streak-7d-label">Last 7 days</span>
-            <div id="progress-streak-dots" class="streak-dots"></div>
-          </div>
-        </div>
-        <!-- Empty state shown before any quiz results exist -->
-        <div id="progress-empty" class="card empty-state hidden">
-          <div class="empty-icon" aria-hidden="true">📊</div>
-          <h2>No quizzes taken yet</h2>
-          <p class="muted">No quizzes taken yet. Take a quiz in Quiz Mode!</p>
-        </div>
-
-        <!-- Error banner if loading progress fails -->
-        <div id="progress-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-        <!-- Bento-grid Progress Dashboard -->
-        <div id="progress-content" class="bento-grid hidden">
-          <!-- Top row: 3 stat cards (middle card is solid coral highlight) -->
-          <div class="bento-stats">
-            <div class="card stat-card">
-              <span class="stat-label">Total Quizzes</span>
-              <span id="stat-total-quizzes" class="stat-value">0</span>
-            </div>
-
-            <div class="card stat-card stat-card-coral">
-              <span class="stat-label">Overall Average</span>
-              <span id="stat-overall-avg" class="stat-value">0%</span>
-            </div>
-
-            <div class="card stat-card">
-              <span class="stat-label">Weak Subjects</span>
-              <span id="stat-weak-count" class="stat-value">0</span>
+            <div class="streak-right">
+              <span class="streak-7d-label">Last 7 days</span>
+              <div id="progress-streak-dots" class="streak-dots"></div>
             </div>
           </div>
 
-          <!-- Subject Performance bars -->
-          <div class="card bento-wide">
-            <h2>Subject Performance</h2>
-            <p class="card-desc">Green (75%+), Coral (60–74%), Red (below 60%).</p>
-            <div id="subject-bars" class="subject-bars"></div>
+          <hr class="section-divider" />
+
+          <div id="progress-empty" class="empty-state hidden">
+            <div class="empty-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="6" y1="20" x2="6" y2="14" />
+              </svg>
+            </div>
+            <h3>No quizzes taken yet</h3>
+            <p class="muted">No quizzes taken yet. Take a quiz in Quiz Mode!</p>
           </div>
 
-          <!-- Needs Revision box -->
-          <div id="needs-revision-card" class="card revision-card bento-wide hidden">
-            <h2>Needs Revision</h2>
-            <p class="card-desc">Subjects below 60% average — practice a quiz or generate a weak-topic revision sheet.</p>
-            <div id="revision-list" class="revision-list"></div>
-          </div>
+          <div id="progress-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
 
-          <!-- Weak-Topic Revision Sheet Card (shown when user clicks Revise Weak Topics) -->
-          <div id="revision-sheet-card" class="card bento-wide hidden">
-            <div class="card-header">
-              <div>
-                <h2 id="revision-sheet-title">Revision Sheet</h2>
-                <p class="card-desc">Built from your missed quiz questions and saved notes.</p>
+          <div id="progress-content" class="bento-grid hidden">
+            <div class="subsection-block">
+              <h3>Subject Performance</h3>
+              <p class="card-desc">Green (75%+), Gold (60–74%), Red (below 60%).</p>
+              <div id="subject-bars" class="subject-bars"></div>
+            </div>
+
+            <div id="needs-revision-card" class="subsection-block revision-card hidden">
+              <hr class="section-divider" />
+              <h3>Needs Revision</h3>
+              <p class="card-desc">Subjects below 60% average — practice a quiz or generate a weak-topic revision sheet.</p>
+              <div id="revision-list" class="revision-list"></div>
+            </div>
+
+            <div id="revision-sheet-card" class="subsection-block hidden">
+              <hr class="section-divider" />
+              <div class="card-header">
+                <div>
+                  <h3 id="revision-sheet-title">Revision Sheet</h3>
+                  <p class="card-desc">Built from your missed quiz questions and saved notes.</p>
+                </div>
+                <button id="close-revision-btn" class="btn btn-ghost" type="button">Close</button>
               </div>
-              <button id="close-revision-btn" class="btn btn-ghost" type="button">Close</button>
+
+              <div id="revision-loading" class="loading-box hidden" role="status">
+                <div class="spinner" aria-hidden="true"></div>
+                <span class="muted">Building your personalized revision sheet...</span>
+              </div>
+              <div id="revision-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
+
+              <div id="revision-sheet-body" class="hidden">
+                <h3 class="summary-subhead">Topics to Revise</h3>
+                <ul id="revision-topics" class="summary-points"></ul>
+
+                <h3 class="summary-subhead">Short Explanations</h3>
+                <div id="revision-explanations" class="glossary-list"></div>
+
+                <h3 class="summary-subhead">Quick Practice Questions</h3>
+                <div id="revision-practice" class="glossary-list"></div>
+              </div>
             </div>
 
-            <div id="revision-loading" class="loading-box hidden" role="status">
-              <div class="spinner" aria-hidden="true"></div>
-              <span class="muted">Building your personalized revision sheet...</span>
-            </div>
-            <div id="revision-error" class="inline-alert inline-alert-error hidden" role="alert"></div>
-
-            <div id="revision-sheet-body" class="hidden">
-              <h3 class="summary-subhead">Topics to Revise</h3>
-              <ul id="revision-topics" class="summary-points"></ul>
-
-              <h3 class="summary-subhead">Short Explanations</h3>
-              <div id="revision-explanations" class="glossary-list"></div>
-
-              <h3 class="summary-subhead">Quick Practice Questions</h3>
-              <div id="revision-practice" class="glossary-list"></div>
-            </div>
-          </div>
-
-          <!-- Recent Quizzes table -->
-          <div class="card bento-wide">
-            <h2>Recent Quizzes</h2>
-            <div class="table-wrapper">
-              <table class="history-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Subject</th>
-                    <th>Score</th>
-                    <th>Percentage</th>
-                  </tr>
-                </thead>
-                <tbody id="history-table-body"></tbody>
-              </table>
+            <div class="subsection-block">
+              <hr class="section-divider" />
+              <h3>Recent Quizzes</h3>
+              <div class="table-wrapper">
+                <table class="history-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Subject</th>
+                      <th>Score</th>
+                      <th>Percentage</th>
+                    </tr>
+                  </thead>
+                  <tbody id="history-table-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
-      </section>
-    </main>
-  </div>
+        {% else %}
+          {{ locked_card('progress', 'Progress Tracker', 'Sign in with Google to view your personal quiz averages, 7-day study streak, and revision sheets.') }}
+        {% endif %}
+      </div>
+    </section>
 
-  <!-- Floating toast notifications container (replaces alert popups) -->
+    <!-- =========================================================
+         6. CALL-TO-ACTION SECTION (Cream + Illustration)
+         ========================================================= -->
+    <section class="cta-band" aria-label="Get started">
+      <div class="container cta-grid">
+        <div class="cta-visual" aria-hidden="true">
+          <svg viewBox="0 0 360 250" fill="none" xmlns="http://www.w3.org/2000/svg" class="cta-illustration">
+            <rect x="14" y="14" width="332" height="222" rx="20" fill="#FFFFFF" stroke="rgba(11,35,82,0.12)" stroke-width="1.5" />
+            <circle cx="96" cy="126" r="58" fill="#FAF7F2" stroke="rgba(232,163,23,0.35)" stroke-width="1.5" />
+            <path d="M72 132l16 16 32-38" stroke="#0B2352" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="180" y="68" width="132" height="16" rx="8" fill="#0B2352" />
+            <rect x="180" y="98" width="106" height="10" rx="5" fill="rgba(11,35,82,0.22)" />
+            <rect x="180" y="118" width="122" height="10" rx="5" fill="rgba(11,35,82,0.15)" />
+            <rect x="180" y="148" width="110" height="32" rx="16" fill="#E8A317" />
+            <rect x="200" y="160" width="70" height="8" rx="4" fill="#0B2352" />
+          </svg>
+        </div>
+
+        <div class="cta-content">
+          <span class="eyebrow">READY TO BEGIN?</span>
+          <h2 class="section-heading">Turn Your Notes Into <em class="text-gold-accent">Exam Confidence.</em></h2>
+          <p class="section-subtitle">
+            Upload your first subject folder in seconds or test yourself immediately with a targeted practice quiz.
+          </p>
+          <div class="cta-actions">
+            <a class="btn btn-gold btn-lg" href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-jump-tab="notes"{% endif %}>
+              <span>Add Your First Note</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </a>
+            <a id="hero-cta-quiz" class="btn btn-outline btn-lg" href="{{ '#quiz-mode' if current_user else url_for('login_page', next='/#quiz-mode') }}" {% if current_user %}data-jump-tab="quiz"{% endif %}>
+              <span>Take a Quiz</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       7. NAVY FOOTER
+       ========================================================= -->
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand-col">
+        <a class="brand brand-link footer-brand" href="#home">
+          <span class="brand-icon brand-icon-dark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect x="3" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+              <rect x="12.5" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+              <circle cx="16.75" cy="9.25" r="1.75" fill="var(--gold)" />
+            </svg>
+          </span>
+          <span class="brand-name footer-brand-name">StudyBuddy AI</span>
+        </a>
+        <p class="footer-tagline">
+          Your calm, note-grounded AI study partner for quizzes, flashcards, tutor Q&amp;A, and exam planning.
+        </p>
+        <div class="footer-socials" aria-label="StudyBuddy channels">
+          <a class="social-icon-link" href="#home" aria-label="StudyBuddy Home">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+          </a>
+          <a class="social-icon-link" href="#ask-notes" aria-label="Ask Notes Tutor">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </a>
+          <a class="social-icon-link" href="#progress" aria-label="Progress Tracker">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="20" x2="18" y2="10" />
+              <line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <div class="footer-col">
+        <h3 class="footer-heading">Quick Links</h3>
+        <ul class="footer-list">
+          <li><a href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-jump-tab="notes"{% endif %}>My Notes</a></li>
+          <li><a href="{{ '#quiz-mode' if current_user else url_for('login_page', next='/#quiz-mode') }}" {% if current_user %}data-jump-tab="quiz"{% endif %}>Quiz Mode</a></li>
+          <li><a href="{{ '#study-tools' if current_user else url_for('login_page', next='/#study-tools') }}" {% if current_user %}data-jump-tab="tools"{% endif %}>Study Tools</a></li>
+          <li><a href="{{ '#ask-notes' if current_user else url_for('login_page', next='/#ask-notes') }}" {% if current_user %}data-jump-tab="chat"{% endif %}>Ask Notes</a></li>
+          <li><a href="{{ '#progress' if current_user else url_for('login_page', next='/#progress') }}" {% if current_user %}data-jump-tab="progress"{% endif %}>Progress Tracker</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h3 class="footer-heading">Resources</h3>
+        <ul class="footer-list">
+          <li><a href="{{ '#my-notes' if current_user else url_for('login_page', next='/#my-notes') }}" {% if current_user %}data-jump-tab="notes"{% endif %}>Supported Formats (TXT, MD, PDF)</a></li>
+          <li><a href="{{ '#study-tools' if current_user else url_for('login_page', next='/#study-tools') }}" {% if current_user %}data-jump-tab="tools"{% endif %}>3D Flashcards &amp; Glossary</a></li>
+          <li><a href="{{ '#progress' if current_user else url_for('login_page', next='/#progress') }}" {% if current_user %}data-jump-tab="progress"{% endif %}>Weak-Topic Revision</a></li>
+          <li><a href="#home" data-jump-tab="home">Workspace Overview</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h3 class="footer-heading">Stay Consistent</h3>
+        <p class="footer-contact-note">Get study tips &amp; weekly recall prompts (local demo preview).</p>
+        <form id="footer-newsletter-form" class="footer-newsletter">
+          <label for="footer-email-input" class="sr-only">Email address</label>
+          <input
+            id="footer-email-input"
+            type="email"
+            placeholder="you@example.com"
+            required
+          />
+          <button class="btn-gold-icon" type="submit" aria-label="Subscribe for study tips">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </button>
+        </form>
+        <p id="footer-newsletter-msg" class="footer-newsletter-msg hidden" role="status"></p>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <div class="container footer-bottom-inner">
+        <p>&copy; 2026 StudyBuddy AI. Built for focused, note-grounded learning.</p>
+        <p class="footer-meta">Personal Study Companion</p>
+      </div>
+    </div>
+  </footer>
+
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <!-- Load our JavaScript file at the bottom so all HTML elements exist first -->
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>

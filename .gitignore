@@ -13,5 +13,8 @@ wrong_answers.json
 planner.json
 activity.json
 
-# Environment variables (API keys)
+# Environment variables & local user data
 .env
+app.db
+uploads/
+backup/
