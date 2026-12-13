@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign in — StudyBuddy AI</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600;1,700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body class="login-page-body">
+  <a class="skip-link" href="#login-card-main">Skip to sign in</a>
+
+  <main id="login-card-main" class="login-shell">
+    <div class="login-card">
+      <a class="brand brand-link login-brand" href="{{ url_for('index') }}">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="3" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+            <rect x="12.5" y="4" width="8.5" height="16" rx="2" stroke="currentColor" stroke-width="2" />
+            <circle cx="16.75" cy="9.25" r="1.75" fill="var(--gold)" />
+            <path d="M5.75 9H8.75M5.75 12.5H8.75M15.25 14H18.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand-name">StudyBuddy AI</span>
+      </a>
+
+      <span class="eyebrow login-eyebrow">PERSONAL STUDY WORKSPACE</span>
+
+      <h1 class="login-heading">
+        Welcome. <em class="text-gold-accent">Let's study.</em>
+      </h1>
+
+      <p class="login-subtitle">
+        Sign in with your Google account to unlock your private notes, AI quizzes, flashcards, tutor chat, and study streak.
+      </p>
+
+      {% if error_message %}
+        <div class="inline-alert inline-alert-error login-alert" role="alert">
+          {{ error_message }}
+        </div>
+      {% endif %}
+
+      {% if auth_configured %}
+        <a
+          id="google-continue-btn"
+          class="btn-google"
+          href="{{ url_for('auth_google', next=next_url) }}"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z" />
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3a7.17 7.17 0 0 1-10.67-3.77H1.39v3.09A12 12 0 0 0 12 24Z" />
+            <path fill="#FBBC05" d="M5.39 14.33a7.2 7.2 0 0 1 0-4.66V6.58H1.39a12 12 0 0 0 0 10.84l4-3.09Z" />
+            <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.39 6.58l4 3.09A7.17 7.17 0 0 1 12 4.75Z" />
+          </svg>
+          <span>Continue with Google</span>
+        </a>
+      {% else %}
+        <div id="oauth-setup-card" class="setup-guide-box" role="region" aria-label="Google Sign-In Setup Instructions">
+          <div class="setup-badge">GOOGLE SIGN-IN SETUP NEEDED</div>
+          <h2 class="setup-title">Connect Google OAuth in <code>.env</code></h2>
+          <p class="setup-desc">
+            Google sign-in is not configured yet because these values are missing or still placeholders in your <code>.env</code> file:
+          </p>
+
+          <ul class="setup-missing-list">
+            {% for var_name in missing_env_vars %}
+              <li><code>{{ var_name }}</code></li>
+            {% endfor %}
+          </ul>
+
+          <div class="setup-step">
+            <span class="setup-step-label">1. Authorized Redirect URI (Google Cloud Console)</span>
+            <code class="setup-code-block">{{ redirect_uri }}</code>
+          </div>
+
+          <div class="setup-step">
+            <span class="setup-step-label">2. Add these variables to your <code>.env</code> file and restart <code>python app.py</code></span>
+            <pre class="setup-code-block">GOOGLE_CLIENT_ID=your_real_client_id
+GOOGLE_CLIENT_SECRET=your_real_client_secret
+SECRET_KEY=your_long_random_secret_key</pre>
+          </div>
+        </div>
+      {% endif %}
+
+      <p class="login-privacy">
+        We only use your name, email, and photo. Nothing is shared.
+      </p>
+
+      <div class="login-footer-row">
+        <a class="login-back-link" href="{{ url_for('index') }}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span>Back to home</span>
+        </a>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

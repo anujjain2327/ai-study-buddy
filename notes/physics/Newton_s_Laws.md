@@ -1,1 +1,0 @@
-1. Inertia. 2. F = ma. 3. Every action has an equal and opposite reaction.
