@@ -49,6 +49,9 @@ const quizQuestionCard = document.getElementById("quiz-question-card");
 const quizProgressLabel = document.getElementById("quiz-progress-label");
 const quizProgressFill = document.getElementById("quiz-progress-fill");
 const quizRunningScore = document.getElementById("quiz-running-score");
+const quizMcpProvenance = document.getElementById("quiz-mcp-provenance");
+const quizMcpDetails = document.getElementById("quiz-mcp-details");
+const quizMcpToolsText = document.getElementById("quiz-mcp-tools-text");
 const quizQuestionText = document.getElementById("quiz-question-text");
 const quizOptions = document.getElementById("quiz-options");
 const quizFeedback = document.getElementById("quiz-feedback");
@@ -469,7 +472,7 @@ function showQuizError(message) {
 }
 
 // =========================================================
-// 3. Drag-and-Drop File Picker (hides subject for PDFs)
+// 3. Drag-and-Drop File Picker
 // =========================================================
 function setSelectedFile(file) {
   selectedUploadFile = file || null;
@@ -478,13 +481,11 @@ function setSelectedFile(file) {
   if (selectedUploadFile) {
     selectedFileName.textContent = `Selected: ${selectedUploadFile.name}`;
     selectedFileName.classList.add("has-file");
-
-    // Hide the Subject Name box for PDFs; show it as optional for TXT/MD files.
-    const isPdf = selectedUploadFile.name.toLowerCase().endsWith(".pdf");
-    subjectFieldGroup.classList.toggle("hidden", isPdf);
   } else {
     selectedFileName.textContent = "Supports .txt, .md, and .pdf files (up to 200 MB)";
     selectedFileName.classList.remove("has-file");
+  }
+  if (subjectFieldGroup) {
     subjectFieldGroup.classList.remove("hidden");
   }
 }
@@ -680,9 +681,7 @@ uploadForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  // For PDFs (when subject is hidden), send "" so the backend uses the PDF filename.
-  const isPdf = file.name.toLowerCase().endsWith(".pdf");
-  const subject = isPdf ? "" : subjectInput.value.trim();
+  const subject = subjectInput.value.trim();
 
   const formData = new FormData();
   formData.append("subject", subject);
@@ -884,6 +883,18 @@ quizSetupForm.addEventListener("submit", async (event) => {
       currentIndex: 0,
       score: 0,
     };
+
+    if (quizMcpProvenance && quizMcpToolsText) {
+      const mcpTools = Array.isArray(data.mcp_tools_used) ? data.mcp_tools_used : [];
+      if (data.used_mcp && mcpTools.length > 0) {
+        quizMcpToolsText.textContent = mcpTools.join(", ");
+        if (quizMcpDetails) quizMcpDetails.open = false;
+        quizMcpProvenance.classList.remove("hidden");
+      } else {
+        quizMcpToolsText.textContent = "";
+        quizMcpProvenance.classList.add("hidden");
+      }
+    }
 
     quizSetupCard.classList.add("hidden");
     quizResultCard.classList.add("hidden");

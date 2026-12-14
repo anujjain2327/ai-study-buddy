@@ -1,3 +1,6 @@
+import os
+import sys
+
 # Import MCPServer (renamed from FastMCP in mcp 2.x) from the official mcp SDK.
 from mcp.server.mcpserver import MCPServer
 # Import ToolError so tools can return clear, friendly error messages when something goes wrong.
@@ -6,52 +9,102 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
 
-# Import our shared note and quiz logic so both the MCP server and Flask web app use the same code.
+# Import database and shared note/quiz logic so both the MCP server and Flask web app share one source of truth.
+import db
 import notes_core
 from notes_core import StudyBuddyError
 
 # Create the MCP server instance; naming it "mcp" lets the `mcp` CLI find it automatically.
 mcp = MCPServer("AI Personal Study Buddy")
 
+_CONFIG_ERROR_MSG = "No StudyBuddy user configured. Set STUDYBUDDY_USER_ID."
+
+
+def _resolve_startup_user() -> tuple[int | None, str | None]:
+    """Resolve the signed-in StudyBuddy user from STUDYBUDDY_USER_ID or STUDYBUDDY_USER_EMAIL."""
+    raw_id = os.getenv("STUDYBUDDY_USER_ID", "").strip()
+    if raw_id:
+        try:
+            uid = int(raw_id)
+        except ValueError:
+            print(
+                f"[MCP Server] Invalid STUDYBUDDY_USER_ID={raw_id!r}.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return None, _CONFIG_ERROR_MSG
+        if uid <= 0 or db.get_user_by_id(uid) is None:
+            print(
+                f"[MCP Server] User id {uid} does not exist in app.db.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return None, _CONFIG_ERROR_MSG
+        return uid, None
+
+    raw_email = os.getenv("STUDYBUDDY_USER_EMAIL", "").strip()
+    if raw_email:
+        user = db.get_user_by_email(raw_email)
+        if user is None:
+            print(
+                f"[MCP Server] User email {raw_email!r} does not exist in app.db.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return None, _CONFIG_ERROR_MSG
+        return int(user["id"]), None
+
+    print(
+        "[MCP Server] Warning: neither STUDYBUDDY_USER_ID nor STUDYBUDDY_USER_EMAIL is set.",
+        file=sys.stderr,
+        flush=True,
+    )
+    return None, _CONFIG_ERROR_MSG
+
+
+_ACTIVE_USER_ID, _USER_CONFIG_ERROR = _resolve_startup_user()
+
 
 def _run_tool(fn, *args, **kwargs):
-    """Run a helper from notes_core and convert StudyBuddyError into an MCP ToolError."""
+    """Run a user-scoped helper from notes_core and convert errors into MCP ToolError."""
+    if _ACTIVE_USER_ID is None:
+        raise ToolError(_USER_CONFIG_ERROR or _CONFIG_ERROR_MSG)
     try:
-        return fn(*args, **kwargs)
+        return fn(*args, user_id=_ACTIVE_USER_ID, **kwargs)
     except StudyBuddyError as exc:
         raise ToolError(exc.message) from exc
 
 
 @mcp.tool()
 def add_note(subject: str, title: str, content: str) -> str:
-    """Save a study note as a Markdown file under notes/<subject>/<title>.md.
+    """Save a study note as a Markdown file under uploads/<user_id>/<subject>/<title>.md and register it in app.db.
 
-    Overwrites the note if one with the same subject and title already exists.
+    Overwrites the note if one with the same subject and title already exists for this user.
     """
     return _run_tool(notes_core.add_note, subject, title, content)
 
 
 @mcp.tool()
 def list_subjects() -> list[str]:
-    """List all subject folders currently stored inside the notes/ directory."""
+    """List all subject folders saved for the configured user in app.db."""
     return _run_tool(notes_core.list_subjects)
 
 
 @mcp.tool()
 def list_notes(subject: str) -> list[str]:
-    """List all note titles inside a given subject folder."""
+    """List all note titles inside a given subject saved in app.db and uploads/."""
     return _run_tool(notes_core.list_notes, subject)
 
 
 @mcp.tool()
 def get_note(subject: str, title: str) -> str:
-    """Read and return the full content of a specific study note."""
+    """Read and return the full content of a specific study note from uploads/."""
     return _run_tool(notes_core.get_note, subject, title)
 
 
 @mcp.tool()
 def search_notes(keyword: str) -> list[dict[str, str]]:
-    """Search all notes across every subject for a keyword (case-insensitive).
+    """Search all saved notes in app.db and uploads/ across every subject for a keyword (case-insensitive).
 
     Returns a list of matches, each containing subject, title, and a short snippet.
     """
@@ -60,13 +113,13 @@ def search_notes(keyword: str) -> list[dict[str, str]]:
 
 @mcp.tool()
 def delete_note(subject: str, title: str) -> str:
-    """Delete a specific study note from notes/<subject>/."""
+    """Delete a specific study note from app.db and uploads/<user_id>/<subject>/."""
     return _run_tool(notes_core.delete_note, subject, title)
 
 
 @mcp.tool()
 def get_quiz_material(subject: str, topic: str | None = None) -> str:
-    """Return study notes for a subject combined into one text for quiz generation.
+    """Return study notes from app.db and uploads/ for a subject combined into one text for quiz generation.
 
     If a topic is provided, only notes whose title or content matches the topic are included.
     """
@@ -75,7 +128,7 @@ def get_quiz_material(subject: str, topic: str | None = None) -> str:
 
 @mcp.tool()
 def save_quiz_result(subject: str, score: float, total: float) -> str:
-    """Save a completed quiz score with the current date and time into results.json.
+    """Save a completed quiz score with the current date and time into app.db (quiz_results).
 
     Validates that score and total are valid numbers, total > 0, and 0 <= score <= total.
     """
@@ -84,13 +137,13 @@ def save_quiz_result(subject: str, score: float, total: float) -> str:
 
 @mcp.tool()
 def get_progress() -> str:
-    """Return all past quiz results and the average percentage score for each subject."""
+    """Return all past quiz results from app.db and the average percentage score for each subject."""
     return _run_tool(notes_core.get_progress)
 
 
 @mcp.tool()
 def get_weak_subjects() -> str:
-    """Return subjects whose average quiz score is below 60%."""
+    """Return subjects from app.db whose average quiz score is below 60%."""
     return _run_tool(notes_core.get_weak_subjects)
 
 

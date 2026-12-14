@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import sqlite3
 from collections.abc import Iterator
@@ -12,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "app.db"
-UPLOADS_DIR = BASE_DIR / "uploads"
+DB_PATH = Path(os.getenv("STUDYBUDDY_DB_PATH") or (BASE_DIR / "app.db"))
+UPLOADS_DIR = Path(os.getenv("STUDYBUDDY_UPLOADS_DIR") or (BASE_DIR / "uploads"))
 LEGACY_NOTES_DIR = BASE_DIR / "notes"
 LEGACY_RESULTS_FILE = BASE_DIR / "results.json"
 LEGACY_WRONG_ANSWERS_FILE = BASE_DIR / "wrong_answers.json"
@@ -309,5 +310,19 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
         row = conn.execute(
             "SELECT id, google_sub, email, name, picture, created_at, last_login FROM users WHERE id = ?",
             (int(user_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    """Return a user record matching an email address (case-insensitive), or None."""
+    clean_email = email.strip()
+    if not clean_email:
+        return None
+    init_db()
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, google_sub, email, name, picture, created_at, last_login FROM users WHERE LOWER(email) = LOWER(?)",
+            (clean_email,),
         ).fetchone()
         return dict(row) if row else None
