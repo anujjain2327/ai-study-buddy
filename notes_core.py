@@ -14,14 +14,8 @@ import db
 
 # Always resolve paths relative to this file so both MCP and Flask find the same folders.
 BASE_DIR = Path(__file__).resolve().parent
-NOTES_DIR = BASE_DIR / "notes"
-NOTES_DIR.mkdir(parents=True, exist_ok=True)
-RESULTS_FILE = BASE_DIR / "results.json"
-WRONG_ANSWERS_FILE = BASE_DIR / "wrong_answers.json"
-PLANNER_FILE = BASE_DIR / "planner.json"
-ACTIVITY_FILE = BASE_DIR / "activity.json"
 
-# Supported extensions saved inside notes/<subject>/.
+# Supported extensions saved inside uploads/<user_id>/<subject>/.
 NOTE_EXTENSIONS = (".md", ".txt")
 # Supported file types accepted by the web uploader.
 UPLOAD_EXTENSIONS = {".txt", ".md", ".pdf"}
@@ -77,19 +71,32 @@ def sanitize_name(value: str, label: str, strip_ext: bool = False) -> str:
     return safe
 
 
-def _get_notes_root(user_id: int | None = None) -> Path:
-    """Return the root directory for notes (per-user uploads/<user_id>/ or shared notes/)."""
-    if user_id is None:
-        return NOTES_DIR
-    user_dir = (db.UPLOADS_DIR / str(int(user_id))).resolve()
-    if not user_dir.is_relative_to(db.UPLOADS_DIR.resolve()):
+def _require_user_id(user_id: int | None) -> int:
+    """Validate and coerce an authenticated user_id."""
+    if user_id is None or isinstance(user_id, bool):
+        raise StudyBuddyError("A signed-in user_id is required.", status_code=401)
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError) as exc:
+        raise StudyBuddyError("A signed-in user_id is required.", status_code=401) from exc
+    if uid <= 0:
+        raise StudyBuddyError("A signed-in user_id is required.", status_code=401)
+    return uid
+
+
+def _get_notes_root(user_id: int) -> Path:
+    """Return the per-user root directory uploads/<user_id>/."""
+    uid = _require_user_id(user_id)
+    uploads_root = db.UPLOADS_DIR.resolve()
+    user_dir = (uploads_root / str(uid)).resolve()
+    if not user_dir.is_relative_to(uploads_root):
         raise StudyBuddyError("Invalid user storage path.", status_code=400)
     user_dir.mkdir(parents=True, exist_ok=True)
     return user_dir
 
 
-def get_subject_dir(subject: str, user_id: int | None = None) -> Path:
-    """Return the safe folder path for a subject inside notes/ or uploads/<user_id>/."""
+def get_subject_dir(subject: str, user_id: int) -> Path:
+    """Return the safe folder path for a subject inside uploads/<user_id>/."""
     safe_subject = sanitize_name(subject, "Subject")
     notes_root = _get_notes_root(user_id).resolve()
     subject_dir = (notes_root / safe_subject).resolve()
@@ -103,8 +110,9 @@ def get_subject_dir(subject: str, user_id: int | None = None) -> Path:
 def get_note_path(
     subject: str, title: str, extension: str = ".md", user_id: int | None = None
 ) -> Path:
-    """Return the safe file path for a note inside the user's subject folder."""
-    subject_dir = get_subject_dir(subject, user_id=user_id)
+    """Return the safe file path for a note inside uploads/<user_id>/<subject>/."""
+    uid = _require_user_id(user_id)
+    subject_dir = get_subject_dir(subject, user_id=uid)
     safe_title = sanitize_name(title, "Title", strip_ext=True)
     note_path = (subject_dir / f"{safe_title}{extension}").resolve()
 
@@ -116,56 +124,35 @@ def get_note_path(
 
 def _resolve_user_note_file(user_id: int, rel_path: str) -> Path:
     """Verify a stored rel_path resolves strictly within uploads/<user_id>/."""
-    user_root = _get_notes_root(user_id).resolve()
+    uid = _require_user_id(user_id)
+    user_root = _get_notes_root(uid).resolve()
     candidate = (user_root / rel_path).resolve()
     if not candidate.is_relative_to(user_root):
         raise StudyBuddyError("Access denied for note path.", status_code=403)
     return candidate
 
 
-def find_existing_note_path(
-    subject: str, title: str, user_id: int | None = None
-) -> Path:
-    """Find an existing .md or .txt note matching the given subject and title."""
+def find_existing_note_path(subject: str, title: str, user_id: int) -> Path:
+    """Find an existing .md or .txt note owned by user_id matching subject and title."""
+    uid = _require_user_id(user_id)
     safe_subject = sanitize_name(subject, "Subject")
     safe_title = sanitize_name(title, "Title", strip_ext=True)
 
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            row = conn.execute(
-                """
-                SELECT rel_path FROM notes
-                WHERE user_id = ? AND subject = ? AND title = ?
-                """,
-                (int(user_id), safe_subject, safe_title),
-            ).fetchone()
-        if row:
-            candidate = _resolve_user_note_file(int(user_id), str(row["rel_path"]))
-            if candidate.is_file():
-                return candidate
-        raise StudyBuddyError(
-            f"Note '{safe_title}' was not found in subject '{safe_subject}'.",
-            status_code=404,
-        )
-
-    subject_dir = get_subject_dir(subject)
-
-    # Check if the caller explicitly asked for .txt or .md first.
-    lower_title = title.strip().lower()
-    if lower_title.endswith(".txt"):
-        preferred = (subject_dir / f"{safe_title}.txt").resolve()
-        if preferred.is_file() and preferred.is_relative_to(subject_dir):
-            return preferred
-
-    # Otherwise check .md first, then .txt.
-    for ext in NOTE_EXTENSIONS:
-        candidate = (subject_dir / f"{safe_title}{ext}").resolve()
-        if candidate.is_file() and candidate.is_relative_to(subject_dir):
+    db.init_db()
+    with db.get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT rel_path FROM notes
+            WHERE user_id = ? AND subject = ? AND title = ?
+            """,
+            (uid, safe_subject, safe_title),
+        ).fetchone()
+    if row:
+        candidate = _resolve_user_note_file(uid, str(row["rel_path"]))
+        if candidate.is_file():
             return candidate
-
     raise StudyBuddyError(
-        f"Note '{safe_title}' was not found in subject '{subject_dir.name}'.",
+        f"Note '{safe_title}' was not found in subject '{safe_subject}'.",
         status_code=404,
     )
 
@@ -258,22 +245,29 @@ def _upsert_user_note_record(
 
 
 def add_note(subject: str, title: str, content: str, user_id: int | None = None) -> str:
-    """Save a Markdown note under uploads/<user_id>/<subject>/<title>.md (or notes/ if user_id is None)."""
-    note_path = get_note_path(subject, title, extension=".md", user_id=user_id)
-    note_path.parent.mkdir(parents=True, exist_ok=True)
-    existed = note_path.exists()
-    note_path.write_text(content, encoding="utf-8")
+    """Save a Markdown note under uploads/<user_id>/<subject>/<title>.md and register it in app.db."""
+    uid = _require_user_id(user_id)
+    clean_content = content if content is not None else ""
+    if not clean_content.strip():
+        raise StudyBuddyError("Note content cannot be empty.", status_code=400)
 
-    if user_id is not None:
-        rel_path = f"{note_path.parent.name}/{note_path.name}"
-        existed = _upsert_user_note_record(
-            user_id=user_id,
-            subject=note_path.parent.name,
-            title=note_path.stem,
-            filename=note_path.name,
-            note_type="PDF" if content.lstrip().startswith(PDF_SOURCE_MARKER) else "MD",
-            rel_path=rel_path,
-        )
+    is_pdf = clean_content.lstrip().startswith(PDF_SOURCE_MARKER) or title.strip().lower().endswith(".pdf")
+    body = _strip_pdf_marker(clean_content).strip()
+    stored_text = f"{PDF_SOURCE_MARKER}\n\n{body}\n" if is_pdf else clean_content
+
+    note_path = get_note_path(subject, title, extension=".md", user_id=uid)
+    note_path.parent.mkdir(parents=True, exist_ok=True)
+    note_path.write_text(stored_text, encoding="utf-8")
+
+    rel_path = f"{note_path.parent.name}/{note_path.name}"
+    existed = _upsert_user_note_record(
+        user_id=uid,
+        subject=note_path.parent.name,
+        title=note_path.stem,
+        filename=note_path.name,
+        note_type="PDF" if is_pdf else "MD",
+        rel_path=rel_path,
+    )
 
     action = "Updated existing" if existed else "Saved new"
     return f"{action} note '{note_path.stem}' in subject '{note_path.parent.name}'."
@@ -282,7 +276,8 @@ def add_note(subject: str, title: str, content: str, user_id: int | None = None)
 def save_uploaded_file(
     subject: str, filename: str, file_bytes: bytes, user_id: int | None = None
 ) -> dict[str, str]:
-    """Save an uploaded TXT, MD, or PDF file into the user's subject folder."""
+    """Save an uploaded TXT, MD, or PDF file into uploads/<user_id>/<subject>/ and register it in app.db."""
+    uid = _require_user_id(user_id)
     if not filename or not filename.strip():
         raise StudyBuddyError("Please choose a file to upload.", status_code=400)
 
@@ -312,9 +307,8 @@ def save_uploaded_file(
             )
 
         # Save the extracted text as a Markdown file with a hidden PDF marker.
-        note_path = get_note_path(subject, title, extension=".md", user_id=user_id)
+        note_path = get_note_path(subject, title, extension=".md", user_id=uid)
         note_path.parent.mkdir(parents=True, exist_ok=True)
-        existed = note_path.exists()
         note_path.write_text(f"{PDF_SOURCE_MARKER}\n\n{extracted}\n", encoding="utf-8")
         source_type = "PDF"
     else:
@@ -333,22 +327,20 @@ def save_uploaded_file(
         if not text_content.strip():
             raise StudyBuddyError("The uploaded file is empty.", status_code=400)
 
-        note_path = get_note_path(subject, title, extension=ext, user_id=user_id)
+        note_path = get_note_path(subject, title, extension=ext, user_id=uid)
         note_path.parent.mkdir(parents=True, exist_ok=True)
-        existed = note_path.exists()
         note_path.write_text(text_content, encoding="utf-8")
         source_type = "TXT" if ext == ".txt" else "MD"
 
-    if user_id is not None:
-        rel_path = f"{note_path.parent.name}/{note_path.name}"
-        existed = _upsert_user_note_record(
-            user_id=user_id,
-            subject=note_path.parent.name,
-            title=note_path.stem,
-            filename=note_path.name,
-            note_type=source_type,
-            rel_path=rel_path,
-        )
+    rel_path = f"{note_path.parent.name}/{note_path.name}"
+    existed = _upsert_user_note_record(
+        user_id=uid,
+        subject=note_path.parent.name,
+        title=note_path.stem,
+        filename=note_path.name,
+        note_type=source_type,
+        rel_path=rel_path,
+    )
 
     action = "Updated" if existed else "Saved"
     return {
@@ -360,101 +352,75 @@ def save_uploaded_file(
 
 
 def list_subjects(user_id: int | None = None) -> list[str]:
-    """List all subject folders currently stored for a user (or globally if user_id is None)."""
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT subject FROM notes WHERE user_id = ? ORDER BY LOWER(subject)",
-                (int(user_id),),
-            ).fetchall()
-        return [str(r["subject"]) for r in rows]
-
-    if not NOTES_DIR.is_dir():
-        return []
-    return sorted(entry.name for entry in NOTES_DIR.iterdir() if entry.is_dir())
+    """List all subject folders currently stored for user_id in app.db."""
+    uid = _require_user_id(user_id)
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT subject FROM notes WHERE user_id = ? ORDER BY LOWER(subject)",
+            (uid,),
+        ).fetchall()
+    return [str(r["subject"]) for r in rows]
 
 
 def list_notes(subject: str, user_id: int | None = None) -> list[str]:
-    """List all note titles inside a given subject."""
-    if user_id is not None:
-        safe_subject = sanitize_name(subject, "Subject")
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT title FROM notes
-                WHERE user_id = ? AND subject = ?
-                ORDER BY LOWER(filename)
-                """,
-                (int(user_id), safe_subject),
-            ).fetchall()
-        if not rows:
-            raise StudyBuddyError(f"Subject '{safe_subject}' was not found.", status_code=404)
-        return [str(r["title"]) for r in rows]
-
-    subject_dir = get_subject_dir(subject)
-    if not subject_dir.is_dir():
-        raise StudyBuddyError(f"Subject '{subject_dir.name}' was not found.", status_code=404)
-    return [file.stem for file in _iter_subject_notes(subject_dir)]
+    """List all note titles inside a given subject for user_id."""
+    uid = _require_user_id(user_id)
+    safe_subject = sanitize_name(subject, "Subject")
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT title FROM notes
+            WHERE user_id = ? AND subject = ?
+            ORDER BY LOWER(filename)
+            """,
+            (uid, safe_subject),
+        ).fetchall()
+    if not rows:
+        raise StudyBuddyError(f"Subject '{safe_subject}' was not found.", status_code=404)
+    return [str(r["title"]) for r in rows]
 
 
 def list_all_notes_grouped(user_id: int | None = None) -> dict[str, list[dict[str, str]]]:
-    """Return all saved notes grouped by subject, including each note's type (PDF, TXT, or MD)."""
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT subject, title, filename, note_type, rel_path
-                FROM notes
-                WHERE user_id = ?
-                ORDER BY LOWER(subject), LOWER(filename)
-                """,
-                (int(user_id),),
-            ).fetchall()
-        grouped: dict[str, list[dict[str, str]]] = {}
-        for row in rows:
-            note_file = _resolve_user_note_file(int(user_id), str(row["rel_path"]))
-            if not note_file.is_file():
-                continue
-            grouped.setdefault(str(row["subject"]), []).append(
-                {
-                    "title": str(row["title"]),
-                    "type": str(row["note_type"]),
-                    "filename": str(row["filename"]),
-                }
-            )
-        return grouped
-
-    if not NOTES_DIR.is_dir():
-        return {}
-
-    grouped = {}
-    for subject_dir in sorted((p for p in NOTES_DIR.iterdir() if p.is_dir()), key=lambda p: p.name.lower()):
-        notes_in_subject = []
-        for note_path in _iter_subject_notes(subject_dir):
-            notes_in_subject.append(
-                {
-                    "title": note_path.stem,
-                    "type": _detect_note_type(note_path),
-                    "filename": note_path.name,
-                }
-            )
-        if notes_in_subject:
-            grouped[subject_dir.name] = notes_in_subject
-
+    """Return all saved notes for user_id grouped by subject, including each note's type."""
+    uid = _require_user_id(user_id)
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT subject, title, filename, note_type, rel_path
+            FROM notes
+            WHERE user_id = ?
+            ORDER BY LOWER(subject), LOWER(filename)
+            """,
+            (uid,),
+        ).fetchall()
+    grouped: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        note_file = _resolve_user_note_file(uid, str(row["rel_path"]))
+        if not note_file.is_file():
+            continue
+        grouped.setdefault(str(row["subject"]), []).append(
+            {
+                "title": str(row["title"]),
+                "type": str(row["note_type"]),
+                "filename": str(row["filename"]),
+            }
+        )
     return grouped
 
 
 def get_note(subject: str, title: str, user_id: int | None = None) -> str:
-    """Read and return the content of a specific study note."""
-    note_path = find_existing_note_path(subject, title, user_id=user_id)
+    """Read and return the content of a specific study note owned by user_id."""
+    uid = _require_user_id(user_id)
+    note_path = find_existing_note_path(subject, title, user_id=uid)
     return _strip_pdf_marker(note_path.read_text(encoding="utf-8"))
 
 
 def search_notes(keyword: str, user_id: int | None = None) -> list[dict[str, str]]:
-    """Search all notes across every subject for a keyword (case-insensitive)."""
+    """Search all notes belonging to user_id across every subject for a keyword."""
+    uid = _require_user_id(user_id)
     query = keyword.strip()
     if not query:
         raise StudyBuddyError("Search keyword cannot be empty.", status_code=400)
@@ -462,126 +428,95 @@ def search_notes(keyword: str, user_id: int | None = None) -> list[dict[str, str
     matches: list[dict[str, str]] = []
     query_lower = query.lower()
 
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT subject, title, rel_path
-                FROM notes
-                WHERE user_id = ?
-                ORDER BY LOWER(subject), LOWER(filename)
-                """,
-                (int(user_id),),
-            ).fetchall()
-        for row in rows:
-            note_path = _resolve_user_note_file(int(user_id), str(row["rel_path"]))
-            if not note_path.is_file():
-                continue
-            text = _strip_pdf_marker(note_path.read_text(encoding="utf-8"))
-            title = str(row["title"])
-            if query_lower in title.lower() or query_lower in text.lower():
-                matches.append(
-                    {
-                        "subject": str(row["subject"]),
-                        "title": title,
-                        "snippet": _make_snippet(text, query),
-                    }
-                )
-        return matches
-
-    if not NOTES_DIR.is_dir():
-        return []
-
-    for subject_dir in sorted(p for p in NOTES_DIR.iterdir() if p.is_dir()):
-        for note_path in _iter_subject_notes(subject_dir):
-            text = _strip_pdf_marker(note_path.read_text(encoding="utf-8"))
-            if query_lower in note_path.stem.lower() or query_lower in text.lower():
-                matches.append(
-                    {
-                        "subject": subject_dir.name,
-                        "title": note_path.stem,
-                        "snippet": _make_snippet(text, query),
-                    }
-                )
-
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT subject, title, rel_path
+            FROM notes
+            WHERE user_id = ?
+            ORDER BY LOWER(subject), LOWER(filename)
+            """,
+            (uid,),
+        ).fetchall()
+    for row in rows:
+        note_path = _resolve_user_note_file(uid, str(row["rel_path"]))
+        if not note_path.is_file():
+            continue
+        text = _strip_pdf_marker(note_path.read_text(encoding="utf-8"))
+        title = str(row["title"])
+        if query_lower in title.lower() or query_lower in text.lower():
+            matches.append(
+                {
+                    "subject": str(row["subject"]),
+                    "title": title,
+                    "snippet": _make_snippet(text, query),
+                }
+            )
     return matches
 
 
 def delete_note(subject: str, title: str, user_id: int | None = None) -> str:
-    """Delete a specific study note after verifying ownership."""
-    if user_id is not None:
-        safe_subject = sanitize_name(subject, "Subject")
-        safe_title = sanitize_name(title, "Title", strip_ext=True)
-        db.init_db()
-        with db.get_connection() as conn:
-            row = conn.execute(
-                """
-                SELECT id, rel_path FROM notes
-                WHERE user_id = ? AND subject = ? AND title = ?
-                """,
-                (int(user_id), safe_subject, safe_title),
-            ).fetchone()
-            if not row:
-                raise StudyBuddyError(
-                    f"Note '{safe_title}' was not found in subject '{safe_subject}'.",
-                    status_code=404,
-                )
-            note_path = _resolve_user_note_file(int(user_id), str(row["rel_path"]))
-            if note_path.is_file():
-                note_path.unlink()
-            conn.execute(
-                "DELETE FROM notes WHERE id = ? AND user_id = ?",
-                (int(row["id"]), int(user_id)),
+    """Delete a specific study note owned by user_id after verifying ownership."""
+    uid = _require_user_id(user_id)
+    safe_subject = sanitize_name(subject, "Subject")
+    safe_title = sanitize_name(title, "Title", strip_ext=True)
+    db.init_db()
+    with db.get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT id, rel_path FROM notes
+            WHERE user_id = ? AND subject = ? AND title = ?
+            """,
+            (uid, safe_subject, safe_title),
+        ).fetchone()
+        if not row:
+            raise StudyBuddyError(
+                f"Note '{safe_title}' was not found in subject '{safe_subject}'.",
+                status_code=404,
             )
-            # Clean up empty subject folder cleanly inside uploads/<user_id>/
-            if note_path.parent.is_dir() and not any(note_path.parent.iterdir()):
-                try:
-                    note_path.parent.rmdir()
-                except OSError:
-                    pass
-        return f"Deleted note '{safe_title}' from subject '{safe_subject}'."
-
-    note_path = find_existing_note_path(subject, title)
-    note_path.unlink()
-    return f"Deleted note '{note_path.stem}' from subject '{note_path.parent.name}'."
+        note_path = _resolve_user_note_file(uid, str(row["rel_path"]))
+        if note_path.is_file():
+            note_path.unlink()
+        conn.execute(
+            "DELETE FROM notes WHERE id = ? AND user_id = ?",
+            (int(row["id"]), uid),
+        )
+        # Clean up empty subject folder cleanly inside uploads/<user_id>/
+        if note_path.parent.is_dir() and not any(note_path.parent.iterdir()):
+            try:
+                note_path.parent.rmdir()
+            except OSError:
+                pass
+    return f"Deleted note '{safe_title}' from subject '{safe_subject}'."
 
 
 def _collect_subject_sections(
     subject: str, topic: str | None = None, user_id: int | None = None
 ) -> list[str]:
-    """Read and format all matching notes in a subject as Markdown sections."""
+    """Read and format all matching notes in a subject for user_id as Markdown sections."""
+    uid = _require_user_id(user_id)
     safe_subject = sanitize_name(subject, "Subject")
 
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT title, rel_path FROM notes
-                WHERE user_id = ? AND subject = ?
-                ORDER BY LOWER(filename)
-                """,
-                (int(user_id), safe_subject),
-            ).fetchall()
-        note_entries: list[tuple[str, Path]] = []
-        for row in rows:
-            p = _resolve_user_note_file(int(user_id), str(row["rel_path"]))
-            if p.is_file():
-                note_entries.append((str(row["title"]), p))
-        if not note_entries:
-            raise StudyBuddyError(
-                f"Subject '{safe_subject}' has no notes yet.", status_code=404
-            )
-    else:
-        subject_dir = get_subject_dir(subject)
-        if not subject_dir.is_dir():
-            raise StudyBuddyError(f"Subject '{subject_dir.name}' was not found.", status_code=404)
-
-        note_files = _iter_subject_notes(subject_dir)
-        if not note_files:
-            raise StudyBuddyError(f"Subject '{subject_dir.name}' has no notes yet.", status_code=404)
-        note_entries = [(p.stem, p) for p in note_files]
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT title, rel_path FROM notes
+            WHERE user_id = ? AND subject = ?
+            ORDER BY LOWER(filename)
+            """,
+            (uid, safe_subject),
+        ).fetchall()
+    note_entries: list[tuple[str, Path]] = []
+    for row in rows:
+        p = _resolve_user_note_file(uid, str(row["rel_path"]))
+        if p.is_file():
+            note_entries.append((str(row["title"]), p))
+    if not note_entries:
+        raise StudyBuddyError(
+            f"Subject '{safe_subject}' has no notes yet.", status_code=404
+        )
 
     topic_filter = topic.strip() if topic else ""
     selected_sections: list[str] = []
@@ -606,14 +541,15 @@ def _collect_subject_sections(
 def get_notes_for_quiz(
     subject: str, title: str | None = None, user_id: int | None = None
 ) -> str:
-    """Return raw text for either one specific note or all notes in a subject."""
+    """Return raw text for either one specific note or all notes in a subject for user_id."""
+    uid = _require_user_id(user_id)
     clean_title = title.strip() if title else ""
     if clean_title:
-        note_path = find_existing_note_path(subject, clean_title, user_id=user_id)
+        note_path = find_existing_note_path(subject, clean_title, user_id=uid)
         content = _strip_pdf_marker(note_path.read_text(encoding="utf-8"))
         return f"## Note: {note_path.stem}\n\n{content}"
 
-    return "\n\n---\n\n".join(_collect_subject_sections(subject, user_id=user_id))
+    return "\n\n---\n\n".join(_collect_subject_sections(subject, user_id=uid))
 
 
 def get_quiz_material(
@@ -660,35 +596,29 @@ def _save_json_data(file_path: Path, data: Any) -> None:
 
 
 def _load_results(user_id: int | None = None) -> list[dict[str, Any]]:
-    """Load saved quiz results from SQLite for user_id (or results.json if user_id is None)."""
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT subject, score, total, percentage, created_at
-                FROM quiz_results
-                WHERE user_id = ?
-                ORDER BY id ASC
-                """,
-                (int(user_id),),
-            ).fetchall()
-        return [
-            {
-                "subject": str(r["subject"]),
-                "score": r["score"],
-                "total": r["total"],
-                "percentage": r["percentage"],
-                "date": str(r["created_at"]),
-            }
-            for r in rows
-        ]
-    return _load_json_data(RESULTS_FILE, list)
-
-
-def _save_results(results: list[dict[str, Any]]) -> None:
-    """Write the list of quiz results to results.json in readable JSON format."""
-    _save_json_data(RESULTS_FILE, results)
+    """Load saved quiz results from app.db for user_id."""
+    uid = _require_user_id(user_id)
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT subject, score, total, percentage, created_at
+            FROM quiz_results
+            WHERE user_id = ?
+            ORDER BY id ASC
+            """,
+            (uid,),
+        ).fetchall()
+    return [
+        {
+            "subject": str(r["subject"]),
+            "score": r["score"],
+            "total": r["total"],
+            "percentage": r["percentage"],
+            "date": str(r["created_at"]),
+        }
+        for r in rows
+    ]
 
 
 def _compute_subject_averages(results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -729,30 +659,19 @@ def save_quiz_result(
     if score > total:
         raise StudyBuddyError("Score cannot be greater than total.", status_code=400)
 
+    uid = _require_user_id(user_id)
     percentage = round((score / total) * 100, 2)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO quiz_results (user_id, subject, score, total, percentage, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (int(user_id), safe_subject, float(score), float(total), percentage, now_str),
-            )
-    else:
-        results = _load_results()
-        results.append(
-            {
-                "subject": safe_subject,
-                "score": score,
-                "total": total,
-                "percentage": percentage,
-                "date": now_str,
-            }
+    db.init_db()
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO quiz_results (user_id, subject, score, total, percentage, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (uid, safe_subject, float(score), float(total), percentage, now_str),
         )
-        _save_results(results)
+    record_activity(user_id=uid)
 
     return f"Saved quiz result for '{safe_subject}': {score}/{total} ({percentage}%)."
 
@@ -859,6 +778,7 @@ def save_wrong_answer(
             status_code=400,
         )
 
+    uid = _require_user_id(user_id)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     entry = {
         "subject": safe_subject,
@@ -867,52 +787,43 @@ def save_wrong_answer(
         "explanation": clean_exp,
         "date": now_str,
     }
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO wrong_answers (user_id, subject, question, correct_answer, explanation, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (int(user_id), safe_subject, clean_q, clean_ans, clean_exp, now_str),
-            )
-        return entry
-
-    wrong_list = _load_json_data(WRONG_ANSWERS_FILE, list)
-    wrong_list.append(entry)
-    _save_json_data(WRONG_ANSWERS_FILE, wrong_list)
+    db.init_db()
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO wrong_answers (user_id, subject, question, correct_answer, explanation, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (uid, safe_subject, clean_q, clean_ans, clean_exp, now_str),
+        )
     return entry
 
 
 def get_wrong_answers(subject: str, user_id: int | None = None) -> list[dict[str, str]]:
-    """Return saved wrong answers for a given subject."""
+    """Return saved wrong answers for a given subject owned by user_id."""
+    uid = _require_user_id(user_id)
     safe_subject = sanitize_name(subject, "Subject")
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT subject, question, correct_answer, explanation, created_at
-                FROM wrong_answers
-                WHERE user_id = ? AND subject = ?
-                ORDER BY id ASC
-                """,
-                (int(user_id), safe_subject),
-            ).fetchall()
-        return [
-            {
-                "subject": str(r["subject"]),
-                "question": str(r["question"]),
-                "correct_answer": str(r["correct_answer"]),
-                "explanation": str(r["explanation"]),
-                "date": str(r["created_at"]),
-            }
-            for r in rows
-        ]
-
-    wrong_list = _load_json_data(WRONG_ANSWERS_FILE, list)
-    return [item for item in wrong_list if item.get("subject") == safe_subject]
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT subject, question, correct_answer, explanation, created_at
+            FROM wrong_answers
+            WHERE user_id = ? AND subject = ?
+            ORDER BY id ASC
+            """,
+            (uid, safe_subject),
+        ).fetchall()
+    return [
+        {
+            "subject": str(r["subject"]),
+            "question": str(r["question"]),
+            "correct_answer": str(r["correct_answer"]),
+            "explanation": str(r["explanation"]),
+            "date": str(r["created_at"]),
+        }
+        for r in rows
+    ]
 
 
 def _is_weak_subject(subject: str, weak_names_lower: set[str]) -> bool:
@@ -1059,6 +970,7 @@ def build_study_plan(
                 )
             days.append({"day": day_num, "date": day_date, "tasks": tasks})
 
+    uid = _require_user_id(user_id)
     plan = {
         "exam_date": clean_date,
         "hours_per_day": round(float(hours_per_day), 1),
@@ -1066,50 +978,45 @@ def build_study_plan(
         "weak_subjects": [s for s in subjects if weak_flags[s]],
         "days": days,
     }
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO planner_plans (user_id, plan_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    plan_json = excluded.plan_json,
-                    updated_at = excluded.updated_at
-                """,
-                (int(user_id), json.dumps(plan), db.utc_now_iso()),
-            )
-    else:
-        _save_json_data(PLANNER_FILE, plan)
+    db.init_db()
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO planner_plans (user_id, plan_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                plan_json = excluded.plan_json,
+                updated_at = excluded.updated_at
+            """,
+            (uid, json.dumps(plan), db.utc_now_iso()),
+        )
     return plan
 
 
 def get_study_plan(user_id: int | None = None) -> dict[str, Any] | None:
-    """Return the saved study plan for the user, or None if not created yet."""
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            row = conn.execute(
-                "SELECT plan_json FROM planner_plans WHERE user_id = ?",
-                (int(user_id),),
-            ).fetchone()
-        if not row:
-            return None
-        try:
-            data = json.loads(str(row["plan_json"]))
-        except json.JSONDecodeError:
-            return None
-        return data if isinstance(data, dict) and data.get("days") else None
-
-    data = _load_json_data(PLANNER_FILE, dict)
-    return data if data.get("days") else None
+    """Return the saved study plan for user_id, or None if not created yet."""
+    uid = _require_user_id(user_id)
+    db.init_db()
+    with db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT plan_json FROM planner_plans WHERE user_id = ?",
+            (uid,),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        data = json.loads(str(row["plan_json"]))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) and data.get("days") else None
 
 
 def toggle_planner_task(
     task_id: str, done: bool, user_id: int | None = None
 ) -> dict[str, Any]:
-    """Update a planner task's checkbox state and save it back."""
-    plan = get_study_plan(user_id=user_id)
+    """Update a planner task's checkbox state for user_id and save it to app.db."""
+    uid = _require_user_id(user_id)
+    plan = get_study_plan(user_id=uid)
     if not plan:
         raise StudyBuddyError("No study plan found yet.", status_code=404)
 
@@ -1126,57 +1033,47 @@ def toggle_planner_task(
     if not found:
         raise StudyBuddyError(f"Planner task '{task_id}' was not found.", status_code=404)
 
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                UPDATE planner_plans
-                SET plan_json = ?, updated_at = ?
-                WHERE user_id = ?
-                """,
-                (json.dumps(plan), db.utc_now_iso(), int(user_id)),
-            )
-    else:
-        _save_json_data(PLANNER_FILE, plan)
+    db.init_db()
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE planner_plans
+            SET plan_json = ?, updated_at = ?
+            WHERE user_id = ?
+            """,
+            (json.dumps(plan), db.utc_now_iso(), uid),
+        )
     return plan
 
 
 def record_activity(
     activity_date: date | None = None, user_id: int | None = None
 ) -> dict[str, Any]:
-    """Record today's study activity date and return updated streak stats."""
+    """Record today's study activity date for user_id and return updated streak stats."""
+    uid = _require_user_id(user_id)
     target = (activity_date or date.today()).strftime("%Y-%m-%d")
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO activity_dates (user_id, activity_date)
-                VALUES (?, ?)
-                """,
-                (int(user_id), target),
-            )
-        return get_streak_summary(user_id=user_id)
-
-    dates = _load_json_data(ACTIVITY_FILE, list)
-    unique_dates = sorted({str(d) for d in dates if str(d).strip()} | {target})
-    _save_json_data(ACTIVITY_FILE, unique_dates)
-    return get_streak_summary()
+    db.init_db()
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO activity_dates (user_id, activity_date)
+            VALUES (?, ?)
+            """,
+            (uid, target),
+        )
+    return get_streak_summary(user_id=uid)
 
 
 def get_streak_summary(user_id: int | None = None) -> dict[str, Any]:
-    """Compute current streak, longest streak, and 7-day activity dots."""
-    if user_id is not None:
-        db.init_db()
-        with db.get_connection() as conn:
-            rows = conn.execute(
-                "SELECT activity_date FROM activity_dates WHERE user_id = ?",
-                (int(user_id),),
-            ).fetchall()
-        raw_dates = [str(r["activity_date"]) for r in rows]
-    else:
-        raw_dates = _load_json_data(ACTIVITY_FILE, list)
+    """Compute current streak, longest streak, and 7-day activity dots for user_id."""
+    uid = _require_user_id(user_id)
+    db.init_db()
+    with db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT activity_date FROM activity_dates WHERE user_id = ?",
+            (uid,),
+        ).fetchall()
+    raw_dates = [str(r["activity_date"]) for r in rows]
 
     parsed_dates: set[date] = set()
     for d in raw_dates:

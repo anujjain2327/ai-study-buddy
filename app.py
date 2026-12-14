@@ -1,8 +1,10 @@
 # Standard library imports for JSON parsing, file paths, regex, timing, auth, and environment variables.
+import asyncio
 import json
 import os
 import re
 import secrets
+import sys
 import time
 import traceback
 from collections.abc import Callable
@@ -22,9 +24,11 @@ from flask import Flask, g, jsonify, redirect, render_template, request, session
 from google import genai
 from google.genai import types
 
-# Import database and shared notes helper modules.
+# Import database, MCP client bridge, and shared notes helper modules.
 import db
+import mcp_client
 import notes_core
+from mcp_client import MCPClientError, MCPToolError
 from notes_core import StudyBuddyError
 
 # Load variables from .env if the file exists.
@@ -42,6 +46,19 @@ GEMINI_RETRY_DELAYS = (2, 4, 8)
 MAX_UPLOAD_MB = 200
 # Default local HTTP port when running `python app.py`.
 APP_PORT = 5000
+# Maximum Gemini <-> MCP tool-calling rounds per request.
+MAX_MCP_TOOL_ROUNDS = 6
+# Strict read-only MCP tool allowlist exposed to Gemini for Quiz and Ask-Notes Chat.
+MCP_READ_TOOLS_ALLOWLIST = frozenset(
+    {"list_subjects", "list_notes", "get_note", "search_notes", "get_quiz_material"}
+)
+
+
+def _is_mcp_enabled() -> bool:
+    """Return True when USE_MCP is enabled (default '1')."""
+    load_dotenv(override=True)
+    raw = os.getenv("USE_MCP", "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
 
 _PLACEHOLDER_VALUES = {
     "",
@@ -253,6 +270,31 @@ def _is_retryable_gemini_error(exc: Exception) -> bool:
     return any(token in text for token in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED"))
 
 
+def _call_gemini_response_with_retries(
+    client: genai.Client,
+    model_name: str,
+    contents: Any,
+    config: types.GenerateContentConfig | None = None,
+) -> Any:
+    """Call Gemini generate_content and retry up to 3 times on 503 or 429 errors."""
+    for retry_index in range(len(GEMINI_RETRY_DELAYS) + 1):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            is_last_try = retry_index >= len(GEMINI_RETRY_DELAYS)
+            if not _is_retryable_gemini_error(exc) or is_last_try:
+                raise
+
+            wait_seconds = GEMINI_RETRY_DELAYS[retry_index]
+            time.sleep(wait_seconds)
+
+    raise RuntimeError("Gemini retries exhausted.")
+
+
 def _call_gemini_with_retries(
     client: genai.Client,
     model_name: str,
@@ -265,26 +307,8 @@ def _call_gemini_with_retries(
         if json_mode
         else None
     )
-
-    # Total tries = 1 initial try + 3 retries = 4 tries.
-    for retry_index in range(len(GEMINI_RETRY_DELAYS) + 1):
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-            return response.text or ""
-        except Exception as exc:
-            is_last_try = retry_index >= len(GEMINI_RETRY_DELAYS)
-            if not _is_retryable_gemini_error(exc) or is_last_try:
-                raise
-
-            # Wait 2s after try 1, 4s after try 2, and 8s after try 3.
-            wait_seconds = GEMINI_RETRY_DELAYS[retry_index]
-            time.sleep(wait_seconds)
-
-    raise RuntimeError("Gemini retries exhausted.")
+    response = _call_gemini_response_with_retries(client, model_name, prompt, config=config)
+    return response.text or ""
 
 
 def _strip_code_fences(raw_text: str) -> str:
@@ -431,6 +455,262 @@ def _run_gemini_prompt(
         f"Gemini returned invalid data after retrying ({last_json_error}). Please try again.",
         status_code=502,
     )
+
+
+def _sanitize_schema_for_gemini(schema: Any) -> Any:
+    """Normalize MCP JSON Schema (e.g. Pydantic anyOf nullable types) for Gemini FunctionDeclaration."""
+    if not isinstance(schema, dict):
+        return schema
+
+    if "anyOf" in schema and isinstance(schema["anyOf"], list):
+        non_null = [
+            item
+            for item in schema["anyOf"]
+            if not (isinstance(item, dict) and item.get("type") == "null")
+        ]
+        if len(non_null) == 1 and isinstance(non_null[0], dict):
+            merged = {k: v for k, v in schema.items() if k != "anyOf"}
+            merged.update(non_null[0])
+            schema = merged
+
+    cleaned: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in {"title", "default", "additionalProperties"}:
+            continue
+        if key == "properties" and isinstance(value, dict):
+            cleaned[key] = {
+                prop_name: _sanitize_schema_for_gemini(prop_schema)
+                for prop_name, prop_schema in value.items()
+            }
+        elif key == "items":
+            cleaned[key] = _sanitize_schema_for_gemini(value)
+        else:
+            cleaned[key] = value
+
+    if "type" not in cleaned and "properties" in cleaned:
+        cleaned["type"] = "object"
+    return cleaned
+
+
+def _build_gemini_tools_from_mcp(
+    mcp_tools: list[dict[str, Any]], allowlist: frozenset[str]
+) -> list[types.Tool]:
+    """Convert allowlisted MCP server tool specs into Gemini FunctionDeclarations."""
+    declarations: list[types.FunctionDeclaration] = []
+    for tool in mcp_tools:
+        name = str(tool.get("name", ""))
+        if name not in allowlist:
+            continue
+        schema = _sanitize_schema_for_gemini(
+            tool.get("input_schema") or {"type": "object", "properties": {}}
+        )
+        declarations.append(
+            types.FunctionDeclaration(
+                name=name,
+                description=str(tool.get("description", "")),
+                parameters_json_schema=schema,
+            )
+        )
+    if not declarations:
+        raise MCPClientError("No allowlisted MCP tools were exposed by the server.")
+    return [types.Tool(function_declarations=declarations)]
+
+
+def _format_tool_call_label(tool_name: str, args: dict[str, Any]) -> str:
+    """Format a compact human-readable label like get_quiz_material(\"Maths\") for UI display."""
+    if not args:
+        return f"{tool_name}()"
+    ordered = []
+    for key in ("subject", "title", "topic", "keyword"):
+        if key in args and args[key] not in (None, ""):
+            ordered.append(json.dumps(str(args[key])))
+    for key, val in args.items():
+        if key not in {"subject", "title", "topic", "keyword"} and val not in (None, ""):
+            ordered.append(json.dumps(str(val)))
+    return f"{tool_name}({', '.join(ordered)})"
+
+
+def _run_gemini_with_mcp(
+    user_id: int,
+    system_instruction: str,
+    user_prompt: str,
+    allowlist: frozenset[str],
+    parser: Callable[[str], Any] | None = None,
+    json_schema_reminder: str = "",
+) -> tuple[Any, list[str], bool]:
+    """Run Gemini with allowlisted MCP tools via server.py, returning (result, tools_used, truncated)."""
+    client = _create_gemini_client()
+
+    async def _session_runner(mcp: mcp_client.MCPToolSession) -> tuple[Any, list[str], bool]:
+        mcp_tools = await mcp.list_tools()
+        gemini_tools = _build_gemini_tools_from_mcp(mcp_tools, allowlist)
+        api_failures: list[tuple[str, Exception]] = []
+        last_json_error: Exception | None = None
+
+        for model_name in (GEMINI_MODEL, GEMINI_FALLBACK_MODEL):
+            contents: list[Any] = [user_prompt]
+            tools_used: list[str] = []
+            truncated = False
+            last_tool_error: str | None = None
+
+            try:
+                final_text = ""
+                for round_idx in range(MAX_MCP_TOOL_ROUNDS):
+                    # Round 0 requires at least one MCP tool call so notes always come from MCP.
+                    mode = (
+                        types.FunctionCallingConfigMode.ANY
+                        if round_idx == 0
+                        else types.FunctionCallingConfigMode.AUTO
+                    )
+                    config = types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        tools=gemini_tools,
+                        tool_config=types.ToolConfig(
+                            function_calling_config=types.FunctionCallingConfig(mode=mode)
+                        ),
+                    )
+                    response = await asyncio.to_thread(
+                        _call_gemini_response_with_retries,
+                        client,
+                        model_name,
+                        contents,
+                        config,
+                    )
+
+                    function_calls = list(getattr(response, "function_calls", None) or [])
+                    if not function_calls:
+                        final_text = (getattr(response, "text", None) or "").strip()
+                        break
+
+                    # Preserve the model's function-call turn in conversation contents.
+                    candidates = getattr(response, "candidates", None) or []
+                    if candidates and getattr(candidates[0], "content", None) is not None:
+                        contents.append(candidates[0].content)
+
+                    response_parts: list[types.Part] = []
+                    for fc in function_calls:
+                        fc_name = str(getattr(fc, "name", "") or "")
+                        fc_args = dict(getattr(fc, "args", None) or {})
+                        fc_id = getattr(fc, "id", None)
+
+                        if fc_name not in allowlist:
+                            tool_payload: dict[str, Any] = {
+                                "error": f"Tool '{fc_name}' is not permitted for this action."
+                            }
+                        else:
+                            tools_used.append(_format_tool_call_label(fc_name, fc_args))
+                            try:
+                                raw_result = await mcp.call_tool(fc_name, fc_args)
+                                serialized = (
+                                    raw_result
+                                    if isinstance(raw_result, str)
+                                    else json.dumps(raw_result, ensure_ascii=False)
+                                )
+                                if len(serialized) > MAX_NOTE_CHARS:
+                                    serialized = serialized[:MAX_NOTE_CHARS]
+                                    truncated = True
+                                tool_payload = {"result": serialized}
+                            except MCPToolError as tool_err:
+                                last_tool_error = str(tool_err)
+                                tool_payload = {"error": last_tool_error}
+
+                        response_parts.append(
+                            types.Part.from_function_response(
+                                name=fc_name,
+                                response=tool_payload,
+                                id=fc_id,
+                            )
+                        )
+
+                    contents.append(types.Content(role="user", parts=response_parts))
+
+                # If tool rounds hit max without a final text message, prompt once cleanly without tools.
+                if not final_text and tools_used:
+                    wrap_up_config = types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json" if parser is not None else None,
+                    )
+                    wrap_prompt = (
+                        json_schema_reminder
+                        or "Using ONLY the notes returned by the MCP tools above, provide your final response now."
+                    )
+                    contents.append(wrap_prompt)
+                    wrap_resp = await asyncio.to_thread(
+                        _call_gemini_response_with_retries,
+                        client,
+                        model_name,
+                        contents,
+                        wrap_up_config,
+                    )
+                    final_text = (getattr(wrap_resp, "text", None) or "").strip()
+
+                if parser is None:
+                    if final_text:
+                        return final_text, tools_used, truncated
+                    raise ValueError("Empty response from Gemini.")
+
+                try:
+                    return parser(_strip_code_fences(final_text)), tools_used, truncated
+                except (ValueError, json.JSONDecodeError) as parse_exc:
+                    last_json_error = parse_exc
+                    # One strict JSON repair pass if Gemini wrapped or explained its answer.
+                    repair_config = types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                    )
+                    repair_contents = list(contents)
+                    repair_contents.append(
+                        f"Your previous answer was not valid JSON ({parse_exc}). "
+                        f"Return ONLY raw JSON matching this structure:\n{json_schema_reminder}"
+                    )
+                    repair_resp = await asyncio.to_thread(
+                        _call_gemini_response_with_retries,
+                        client,
+                        model_name,
+                        repair_contents,
+                        repair_config,
+                    )
+                    repair_text = (getattr(repair_resp, "text", None) or "").strip()
+                    return parser(_strip_code_fences(repair_text)), tools_used, truncated
+
+            except MCPClientError:
+                raise
+            except (ValueError, json.JSONDecodeError) as parse_exc:
+                last_json_error = parse_exc
+                if last_tool_error and (
+                    "no notes" in last_tool_error.lower()
+                    or "not found" in last_tool_error.lower()
+                ):
+                    raise StudyBuddyError(last_tool_error, status_code=404) from parse_exc
+                continue
+            except Exception as exc:
+                api_failures.append((model_name, exc))
+                continue
+
+        if api_failures:
+            for failed_model, failed_exc in api_failures:
+                err_status = _extract_exception_status(failed_exc)
+                print(
+                    f"[Gemini API Error] model={failed_model} "
+                    f"type={type(failed_exc).__name__} "
+                    f"status_code={err_status!r} "
+                    f"message={_mask_api_key(str(failed_exc))}",
+                    flush=True,
+                )
+            _, last_exc = api_failures[-1]
+            try:
+                raise last_exc
+            except Exception as exc:
+                traceback.print_exc()
+                ui_message, ui_status = _map_gemini_error(exc)
+                raise StudyBuddyError(ui_message, status_code=ui_status) from exc
+
+        raise StudyBuddyError(
+            f"Gemini returned invalid data after retrying ({last_json_error}). Please try again.",
+            status_code=502,
+        )
+
+    return mcp_client.run_mcp_session(user_id, _session_runner)
 
 
 def _parse_quiz_json(raw_text: str) -> list[dict[str, Any]]:
@@ -767,38 +1047,106 @@ def api_generate_quiz():
 
     user_id = int(g.current_user["id"])
     first_name = _get_first_name(g.current_user)
-    safe_subject, material, truncated = _load_study_material(subject, note_title, user_id=user_id)
+    safe_subject = notes_core.sanitize_name(subject, "Subject")
+    clean_title = note_title.strip() if isinstance(note_title, str) and note_title.strip() else ""
 
-    try:
-        questions = _run_gemini_prompt(
-            prompt_builder=lambda strict: _build_quiz_prompt(
-                material=material,
-                num_questions=num_questions,
-                difficulty=difficulty,
-                strict_retry=strict,
-                student_first_name=first_name,
-            ),
-            parser=_parse_quiz_json,
-            json_mode=True,
+    used_mcp = False
+    tools_used: list[str] = []
+    truncated = False
+    questions: list[dict[str, Any]] | None = None
+
+    if _is_mcp_enabled():
+        try:
+            system_instruction = (
+                "You are StudyBuddy AI's quiz generator. "
+                "You MUST retrieve the student's study notes ONLY by calling the provided MCP tools "
+                "(`get_quiz_material`, `get_note`, `list_notes`, `list_subjects`, `search_notes`). "
+                "Build every question strictly from the notes returned by those tools, NEVER from outside knowledge. "
+                "If the selected subject or note has no notes, explain clearly that no notes were found."
+            )
+            target_line = (
+                f"Read the specific note `{clean_title}` inside subject `{safe_subject}` using `get_note`."
+                if clean_title
+                else f"Fetch the notes for subject `{safe_subject}` using `get_quiz_material` (subject={json.dumps(safe_subject)})."
+            )
+            schema_example = f"""[
+  {{
+    "question": "Question text here?",
+    "options": {{
+      "A": "First option",
+      "B": "Second option",
+      "C": "Third option",
+      "D": "Fourth option"
+    }},
+    "answer": "A",
+    "explanation": "One-line explanation based strictly on the notes."
+  }}
+]"""
+            personal_line = (
+                f"Address {first_name} warmly in explanations when natural.\n"
+                if first_name
+                else ""
+            )
+            user_prompt = (
+                f"Generate {num_questions} multiple-choice quiz questions at `{difficulty}` difficulty "
+                f"for subject `{safe_subject}`.\n"
+                f"{target_line}\n"
+                f"{personal_line}"
+                f"Return ONLY valid JSON (an array of {num_questions} objects) using this exact structure:\n"
+                f"{schema_example}"
+            )
+            questions, tools_used, truncated = _run_gemini_with_mcp(
+                user_id=user_id,
+                system_instruction=system_instruction,
+                user_prompt=user_prompt,
+                allowlist=MCP_READ_TOOLS_ALLOWLIST,
+                parser=_parse_quiz_json,
+                json_schema_reminder=schema_example,
+            )
+            used_mcp = True
+        except MCPClientError as mcp_err:
+            print(
+                f"[MCP Fallback] Quiz generation falling back to direct notes_core: {mcp_err}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if questions is None:
+        safe_subject, material, truncated = _load_study_material(
+            subject, note_title, user_id=user_id
         )
-    except StudyBuddyError:
-        raise
-    except Exception as exc:
-        err_status = _extract_exception_status(exc)
-        print(
-            f"[Quiz Generate Error] type={type(exc).__name__} "
-            f"status_code={err_status!r} message={_mask_api_key(str(exc))}",
-            flush=True,
-        )
-        traceback.print_exc()
-        ui_message, ui_status = _map_gemini_error(exc)
-        return jsonify({"error": ui_message}), ui_status
+        try:
+            questions = _run_gemini_prompt(
+                prompt_builder=lambda strict: _build_quiz_prompt(
+                    material=material,
+                    num_questions=num_questions,
+                    difficulty=difficulty,
+                    strict_retry=strict,
+                    student_first_name=first_name,
+                ),
+                parser=_parse_quiz_json,
+                json_mode=True,
+            )
+        except StudyBuddyError:
+            raise
+        except Exception as exc:
+            err_status = _extract_exception_status(exc)
+            print(
+                f"[Quiz Generate Error] type={type(exc).__name__} "
+                f"status_code={err_status!r} message={_mask_api_key(str(exc))}",
+                flush=True,
+            )
+            traceback.print_exc()
+            ui_message, ui_status = _map_gemini_error(exc)
+            return jsonify({"error": ui_message}), ui_status
 
     return jsonify(
         {
             "subject": safe_subject,
             "questions": questions,
             "truncated": truncated,
+            "used_mcp": used_mcp,
+            "mcp_tools_used": tools_used,
         }
     )
 
@@ -990,7 +1338,7 @@ def api_ask_notes_chat():
 
     user_id = int(g.current_user["id"])
     student_note = _student_address_line(g.current_user)
-    safe_subject, material, truncated = _load_study_material(subject, user_id=user_id)
+    safe_subject = notes_core.sanitize_name(subject, "Subject")
 
     # Keep only the last 6 messages of conversation history.
     recent_history: list[str] = []
@@ -1005,8 +1353,47 @@ def api_ask_notes_chat():
 
     history_block = "\n".join(recent_history) if recent_history else "No prior messages."
 
-    def build_prompt(_strict_retry: bool) -> str:
-        return f"""You are a helpful study tutor. Answer the student's question using ONLY the study notes below.
+    used_mcp = False
+    tools_used: list[str] = []
+    truncated = False
+    answer: str | None = None
+
+    if _is_mcp_enabled():
+        try:
+            system_instruction = (
+                "You are a helpful study tutor. Answer the student's question using ONLY the study notes "
+                "retrieved via the provided MCP tools (`get_quiz_material`, `get_note`, `list_notes`, "
+                "`search_notes`, `list_subjects`). Never use outside facts or knowledge not present in the notes. "
+                f"{student_note}"
+                "If the subject has no notes or the answer is not in the notes, reply with this exact sentence:\n"
+                '"I couldn\'t find that in your notes."'
+            )
+            user_prompt = (
+                f"Selected Subject: {safe_subject}\n\n"
+                f"Recent Conversation:\n{history_block}\n\n"
+                f"Student's New Question:\n{question}\n\n"
+                f"Call `get_quiz_material` for `{safe_subject}` (or search/get the relevant note) first, then answer."
+            )
+            answer, tools_used, truncated = _run_gemini_with_mcp(
+                user_id=user_id,
+                system_instruction=system_instruction,
+                user_prompt=user_prompt,
+                allowlist=MCP_READ_TOOLS_ALLOWLIST,
+                parser=None,
+            )
+            used_mcp = True
+        except MCPClientError as mcp_err:
+            print(
+                f"[MCP Fallback] Ask-Notes chat falling back to direct notes_core: {mcp_err}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if answer is None:
+        safe_subject, material, truncated = _load_study_material(subject, user_id=user_id)
+
+        def build_prompt(_strict_retry: bool) -> str:
+            return f"""You are a helpful study tutor. Answer the student's question using ONLY the study notes below.
 Never use outside facts or knowledge not present in the notes.
 {student_note}If the answer is not in the notes, reply with this exact sentence:
 "I couldn't find that in your notes."
@@ -1021,9 +1408,18 @@ Study Notes:
 {material}
 """
 
-    answer = _run_gemini_prompt(build_prompt, parser=None, json_mode=False)
+        answer = _run_gemini_prompt(build_prompt, parser=None, json_mode=False)
+
     notes_core.record_activity(user_id=user_id)
-    return jsonify({"subject": safe_subject, "answer": answer, "truncated": truncated})
+    return jsonify(
+        {
+            "subject": safe_subject,
+            "answer": answer,
+            "truncated": truncated,
+            "used_mcp": used_mcp,
+            "mcp_tools_used": tools_used,
+        }
+    )
 
 
 def _parse_exam_questions_json(cleaned_text: str) -> list[dict[str, str]]:
@@ -1278,16 +1674,50 @@ Study Notes:
 @app.route("/api/quiz/result", methods=["POST"])
 @login_required_api
 def api_save_quiz_result():
-    """Save a completed quiz score for the signed-in user."""
+    """Save a completed quiz score and inspect weak subjects through MCP when enabled."""
     data = request.get_json(silent=True) or {}
     subject = str(data.get("subject", ""))
     score = data.get("score")
     total = data.get("total")
     user_id = int(g.current_user["id"])
 
-    message = notes_core.save_quiz_result(subject, score, total, user_id=user_id)
+    used_mcp = False
+    message: str | None = None
+    weak_summary: str | None = None
+
+    if _is_mcp_enabled():
+        try:
+            async def _save_via_mcp(mcp: mcp_client.MCPToolSession) -> tuple[str, str]:
+                save_msg = await mcp.call_tool(
+                    "save_quiz_result",
+                    {"subject": subject, "score": score, "total": total},
+                )
+                weak_msg = await mcp.call_tool("get_weak_subjects")
+                return str(save_msg), str(weak_msg)
+
+            message, weak_summary = mcp_client.run_mcp_session(user_id, _save_via_mcp)
+            used_mcp = True
+        except MCPToolError as tool_err:
+            raise StudyBuddyError(str(tool_err), status_code=400) from tool_err
+        except MCPClientError as mcp_err:
+            print(
+                f"[MCP Fallback] Saving quiz result falling back to direct notes_core: {mcp_err}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if message is None:
+        message = notes_core.save_quiz_result(subject, score, total, user_id=user_id)
+        weak_summary = notes_core.get_weak_subjects(user_id=user_id)
+
     notes_core.record_activity(user_id=user_id)
-    return jsonify({"message": message}), 201
+    return jsonify(
+        {
+            "message": message,
+            "weak_subjects_summary": weak_summary,
+            "used_mcp": used_mcp,
+        }
+    ), 201
 
 
 @app.route("/api/progress", methods=["GET"])
